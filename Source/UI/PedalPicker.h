@@ -52,7 +52,7 @@ public:
 
         searchBox.setOpaque (false);   // rounded corners
         searchBox.setTextToShowWhenEmpty ("Search pedals", Theme::textLo);
-        searchBox.setFont (Theme::ui (13.0f));
+        searchBox.setFont (Theme::ui (14.0f));
         searchBox.setIndents (10, 7);
         searchBox.onTextChange = [this] { library.setSearch (searchBox.getText()); };
         addAndMakeVisible (searchBox);
@@ -87,7 +87,7 @@ public:
         auto left = b.removeFromLeft (leftWidth());
 
         g.setColour (Theme::textMid);
-        g.setFont (Theme::ui (13.0f, true));
+        g.setFont (Theme::ui (14.0f, true));
         g.drawText ("Built-in", left.removeFromTop (headerHeight), juce::Justification::centredLeft, false);
 
         g.setColour (Theme::textLo);
@@ -99,7 +99,7 @@ public:
 
         b.removeFromLeft (gap);
         g.setColour (Theme::textMid);
-        g.setFont (Theme::ui (13.0f, true));
+        g.setFont (Theme::ui (14.0f, true));
         g.drawText ("From your library", b.removeFromTop (headerHeight), juce::Justification::centredLeft, false);
 
         if (! namSlotsFree)

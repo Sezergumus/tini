@@ -59,7 +59,7 @@ public:
         g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.0f);
 
         g.setColour (Theme::textHi);
-        g.setFont (Theme::ui (13.0f, true));
+        g.setFont (Theme::ui (14.0f, true));
         g.drawText ("Started muted", getLocalBounds().withTrimmedLeft (18),
                     juce::Justification::centredLeft, false);
     }
@@ -92,7 +92,7 @@ public:
         g.setColour (Theme::ampColour.withAlpha (down ? 0.32f : highlighted ? 0.26f : 0.18f));
         g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
         g.setColour (Theme::light (Theme::ampColour));
-        g.setFont (Theme::ui (12.5f, true));
+        g.setFont (Theme::ui (12.0f, true));
         g.drawText ("Audio is dropping out. Raise the buffer", getLocalBounds(), juce::Justification::centred, false);
     }
 };

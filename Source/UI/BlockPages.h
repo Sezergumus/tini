@@ -94,7 +94,7 @@ public:
         auto top = text.removeFromTop (text.getHeight() / 2);
 
         g.setColour (nameIsDim ? Theme::textMid : Theme::textHi);
-        g.setFont (Theme::ui (13.0f, true));
+        g.setFont (Theme::ui (14.0f, true));
         g.drawText (name, top, juce::Justification::centredLeft, true);
 
         g.setColour (detailIsError ? Theme::danger : Theme::textLo);
@@ -872,7 +872,7 @@ public:
         const auto chipFont = Theme::ui (12.0f, true);
         const auto chip = juce::Rectangle<float> ((float) header.getX() + 12.0f, (float) header.getCentreY() - 11.0f,
                                                   chipFont.getStringWidthFloat (category) + 20.0f, 22.0f);
-        const auto statusFont = Theme::ui (13.0f);
+        const auto statusFont = Theme::mono (14.0f);
         const float statusW = bypass.getToggleState() && status.isNotEmpty() ? statusFont.getStringWidthFloat ("Reduction 00.0 dB") + 12.0f : 0.0f;
         const bool showChip = chip.getRight() + (isNarrow() ? statusW : 0.0f) <= room;
         if (showChip)

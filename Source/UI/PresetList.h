@@ -25,7 +25,7 @@ public:
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
 
         nameEditor.setOpaque (false);   // rounded corners
-        nameEditor.setFont (Theme::ui (13.0f, true));
+        nameEditor.setFont (Theme::ui (14.0f, true));
         nameEditor.setIndents (8, 0);
         nameEditor.setJustification (juce::Justification::centredLeft);
         nameEditor.setInputRestrictions (PresetManager::maxNameLength);
@@ -161,7 +161,7 @@ public:
 
         auto text = r.withTrimmedLeft (34.0f).withTrimmedRight (hover && ! factory ? 98.0f : 38.0f);
         g.setColour (current ? Theme::accent.brighter (0.25f) : Theme::textHi);
-        g.setFont (Theme::ui (13.0f, current));
+        g.setFont (Theme::ui (14.0f, current));
         g.drawText (name, text, juce::Justification::centredLeft, true);
 
         juce::Path star;
@@ -298,7 +298,7 @@ public:
 
         searchBox.setOpaque (false);   // rounded corners
         searchBox.setTextToShowWhenEmpty ("Search presets", Theme::textLo);
-        searchBox.setFont (Theme::ui (13.0f));
+        searchBox.setFont (Theme::ui (14.0f));
         searchBox.setColour (juce::TextEditor::backgroundColourId, Theme::surface);   // the bubble has the colour fields usually have
         searchBox.setIndents (10, 7);
         searchBox.onTextChange = [this] { rebuild(); };

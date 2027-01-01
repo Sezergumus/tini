@@ -83,7 +83,7 @@ public:
         g.setFont (Theme::ui (20.0f, true, -0.01f));
         g.drawText (title, titleArea, juce::Justification::centred, true);
         g.setColour (Theme::textMid);
-        g.setFont (Theme::ui (13.0f));
+        g.setFont (Theme::ui (14.0f));
         g.drawFittedText (body, bodyArea, juce::Justification::centredTop, 4);
     }
 

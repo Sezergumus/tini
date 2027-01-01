@@ -43,7 +43,7 @@ public:
         }
 
         g.setColour (open || highlighted ? Theme::textHi : Theme::textMid);
-        g.setFont (Theme::ui (13.0f, true));
+        g.setFont (Theme::ui (14.0f, true));
         g.drawText (getButtonText(), r, juce::Justification::centred, false);
     }
 };

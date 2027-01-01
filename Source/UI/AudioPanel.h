@@ -56,7 +56,7 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.setFont (Theme::ui (13.0f));
+        g.setFont (Theme::ui (14.0f));
         g.setColour (Theme::textMid);
         for (auto* row : { &driver, &outputDevice, &inputDevice, &input, &output, &rate })
             if (row->box.isVisible())
@@ -74,7 +74,7 @@ public:
         if (! bufferButtons.isEmpty())
         {
             g.setColour (Theme::textMid);
-            g.setFont (Theme::ui (13.0f));
+            g.setFont (Theme::ui (14.0f));
             g.drawText ("Buffer", labelArea (bufferArea), juce::Justification::centredLeft, false);
             g.setColour (juce::Colour (0x3d767680));
             g.fillRoundedRectangle (bufferArea.toFloat(), 9.0f);
@@ -84,7 +84,7 @@ public:
         g.setFont (Theme::ui (38.0f, true, -0.02f));
         g.drawText (latencyText, latencyArea, juce::Justification::centredLeft, false);
         g.setColour (error.isNotEmpty() ? Theme::danger : Theme::textMid);
-        g.setFont (Theme::ui (13.0f));
+        g.setFont (Theme::ui (14.0f));
         g.drawText (error.isNotEmpty() ? error : latencyHint, hintArea, juce::Justification::centredLeft, true);
     }
 

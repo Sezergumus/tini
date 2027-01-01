@@ -12,6 +12,7 @@
 #include "PedalPicker.h"
 #include "LibraryPage.h"
 #include "SetupPage.h"
+#include "CommandPalette.h"
 #include "../DropoutWatch.h"
 #include "../StandaloneHooks.h"
 
@@ -68,6 +69,9 @@ public:
         addAndMakeVisible (undoButton);
         addAndMakeVisible (redoButton);
 
+        searchButton.onClick = [this] { togglePalette(); };
+        addAndMakeVisible (searchButton);
+
         slotA.onClick = [this] { if (slotA.getToggleState()) processor.history.switchTo (0); };
         slotB.onClick = [this] { if (slotB.getToggleState()) processor.history.switchTo (1); };
         for (auto* b : { &slotA, &slotB })
@@ -88,6 +92,7 @@ public:
 
         setShortcutTooltip (undoButton, "Undo", "Ctrl+Z");
         setShortcutTooltip (redoButton, "Redo", "Ctrl+Y");
+        setShortcutTooltip (searchButton, "Search everything", "Ctrl+K");
         setShortcutTooltip (footer.getTunerButton(), "Tuner", "T");
         setShortcutTooltip (presetBar.getSaveButton(), "Save as a preset", "Ctrl+S");
         setShortcutTooltip (presetBar.getPrevButton(), "Previous preset", "Page Up");
@@ -183,6 +188,8 @@ public:
             undoButton.setBounds (tabs.removeFromLeft (IconButton::size).withSizeKeepingCentre (IconButton::size, IconButton::size));
             tabs.removeFromLeft (4);
             redoButton.setBounds (tabs.removeFromLeft (IconButton::size).withSizeKeepingCentre (IconButton::size, IconButton::size));
+            tabs.removeFromLeft (12);
+            searchButton.setBounds (tabs.removeFromLeft (IconButton::size).withSizeKeepingCentre (IconButton::size, IconButton::size));
         }
 
         // A / B right of the place of the Save button
@@ -219,6 +226,9 @@ public:
 
         // the Library takes the place of the chain strip and the block page
         library.setBounds (blockArea.withTop (chainArea.getY()));
+
+        if (palette != nullptr)
+            palette->setBounds (getLocalBounds());
     }
 
     //==========================================================================
@@ -238,8 +248,8 @@ public:
     }
 
     //==========================================================================
-    /** Space mutes, T opens the tuner, Ctrl+Z / Ctrl+Y undo and redo, Ctrl+S saves, Page Up / Down step
-        through the presets. Returns false for any other key, and while text is being typed. */
+    /** Space mutes, T opens the tuner, Ctrl+Z / Ctrl+Y undo and redo, Ctrl+S saves, Ctrl+K searches, Page Up / Down
+        step through the presets. Returns false for any other key, and while text is being typed. */
     bool handleShortcut (const juce::KeyPress& key)
     {
         if (dynamic_cast<juce::TextEditor*> (juce::Component::getCurrentlyFocusedComponent()) != nullptr)
@@ -261,6 +271,7 @@ public:
         else if (key == juce::KeyPress ('y', ctrl, 0)
                  || key == juce::KeyPress ('z', ctrl | juce::ModifierKeys::shiftModifier, 0)) processor.history.redo();
         else if (key == juce::KeyPress ('s', ctrl, 0))                { if (presetBar.getSaveButton().isVisible()) presetBar.showSaveDialog(); }
+        else if (key == juce::KeyPress ('k', ctrl, 0))                togglePalette();
         else if (key == juce::KeyPress (juce::KeyPress::pageUpKey))   presetBar.step (-1);
         else if (key == juce::KeyPress (juce::KeyPress::pageDownKey)) presetBar.step (+1);
         else return false;
@@ -405,6 +416,30 @@ public:
             blocks.showOverlay (std::make_unique<TunerView> (processor), BlockEditor::Overlay::tuner);
     }
 
+    /** Opens the search over everything (Ctrl+K, the magnifier), or closes it again. */
+    void togglePalette()
+    {
+        if (palette != nullptr)
+        {
+            palette.reset();
+            return;
+        }
+
+        palette = std::make_unique<CommandPalette> (findableThings());
+        palette->onClose = [this] (std::function<void()> run)
+        {
+            palette.reset();
+            if (run)
+                run();
+        };
+        addAndMakeVisible (*palette);
+        palette->setBounds (getLocalBounds());
+        palette->getSearchBox().grabKeyboardFocus();
+    }
+
+    CommandPalette* getPalette() { return palette.get(); }
+    IconButton& getSearchButton() { return searchButton; }
+
     LibraryPage& getLibrary() { return library; }
     TabButton& getRigTab() { return rigTab; }
     TabButton& getLibraryTab() { return libraryTab; }
@@ -438,7 +473,7 @@ public:
 
 private:
     static constexpr int headerH = 56;
-    static constexpr int chainH  = 176;
+    static constexpr int chainH  = 160;
     static constexpr int footerH = Footer::height;
     static constexpr int margin  = 24;
 
@@ -559,6 +594,78 @@ private:
         return false;
     }
 
+    /** What the search finds: open blocks, do things, load presets, add pedals, load library files. */
+    std::vector<CommandPalette::Item> findableThings()
+    {
+        std::vector<CommandPalette::Item> items;
+        const auto grey = juce::Colour (0xff636366);
+        const juce::String sep (juce::CharPointer_UTF8 (" \xc2\xb7 "));
+
+        for (int block : chain.getStrip().getItemOrder())
+        {
+            const auto* tile = chain.tileOf (block);
+            if (tile == nullptr)
+                continue;
+            items.push_back ({ tile->getTitle(), "Open block",
+                               block == PedalCatalog::ampItem ? Icons::amp() : block == cabBlock ? Icons::cab() : Icons::pedal (PedalCatalog::pedalOf (block).name),
+                               blockColour (block), [this, block] { showPage (Page::rig); chain.select (block); } });
+        }
+
+        auto action = [&] (const juce::String& title, const juce::String& key, Icons::Glyph icon, std::function<void()> run)
+        {
+            items.push_back ({ title, standalone && key.isNotEmpty() ? key : juce::String ("Action"), std::move (icon), grey, std::move (run) });
+        };
+        const bool muted = processor.isOutputMuted();
+        action (muted ? "Unmute" : "Mute", "Space", Icons::speaker (! muted), [this] { processor.setOutputMuted (! processor.isOutputMuted()); });
+        action ("Tuner", "T", Icons::pedal ("CHORUS"), [this] { if (blocks.getOverlayKind() != BlockEditor::Overlay::tuner) toggleTuner(); });
+        action ("Add pedal", {}, Icons::plus(), [this] { showPage (Page::rig); togglePedalPicker(); });
+        if (presetBar.getSaveButton().isVisible())
+            action ("Save preset", "Ctrl+S", Icons::folder(), [this] { presetBar.showSaveDialog(); });
+        if (processor.history.canUndo())
+            action ("Undo", "Ctrl+Z", Icons::undo (false), [this] { processor.history.undo(); });
+        if (processor.history.canRedo())
+            action ("Redo", "Ctrl+Y", Icons::undo (true), [this] { processor.history.redo(); });
+        action ("Settings", {}, Icons::gear(), [this] { if (blocks.getOverlayKind() != BlockEditor::Overlay::settings) toggleSettings(); });
+        action ("Library", {}, Icons::other(), [this] { showPage (Page::library); });
+
+        for (int index : processor.presets.listOrder())
+        {
+            const auto name = processor.presets.get (index).name;
+            items.push_back ({ name, "Preset", Icons::pedal ("NAM PEDAL"), Theme::accent, [this, name]
+            {
+                if (const int i = processor.presets.indexOf (name); i >= 0)
+                    presetBar.select (i);
+            } });
+        }
+
+        for (int type = 0; type < PedalCatalog::count; ++type)
+        {
+            const auto& pedal = PedalCatalog::all()[(size_t) type];
+            if (! pedal.fromLibrary && ChainStrip::firstFreeCopy (processor.apvts, type) >= 0)
+                items.push_back ({ Theme::titleCase (pedal.name), "Add pedal", Icons::pedal (pedal.name), Theme::categoryColour (pedal.category),
+                                   [this, type] { showPage (Page::rig); chain.addPedal (type); } });
+        }
+
+        auto files = [&] (FileLibrary::Kind kind, const juce::String& what, const Icons::Glyph& icon, juce::Colour colour,
+                          std::function<void (const juce::File&)> use)
+        {
+            const auto root = FileLibrary::libraryFolder (kind);
+            for (const auto& file : FileLibrary::listTree (root, FileLibrary::wildcardFor (kind)))
+            {
+                const auto pack = file.getParentDirectory();
+                items.push_back ({ file.getFileNameWithoutExtension(), pack == root ? what : what + sep + pack.getFileName(), icon, colour,
+                                   [this, use, file] { showPage (Page::rig); use (file); }, true });
+            }
+        };
+        files (FileLibrary::Kind::amps, "Amp model", Icons::amp(), Theme::ampColour,
+               [this] (const juce::File& file) { loadToAmp (file); chain.select (PedalCatalog::ampItem); });
+        files (FileLibrary::Kind::pedals, "Add NAM pedal", Icons::pedal ("NAM PEDAL"), Theme::green,
+               [this] (const juce::File& file) { chain.addNamPedal (file); });
+        files (FileLibrary::Kind::cabs, "Cabinet", Icons::cab(), Theme::cabColour,
+               [this] (const juce::File& file) { loadToCab (file); chain.select (cabBlock); });
+        return items;
+    }
+
     void setShortcutTooltip (juce::Button& button, const juce::String& text, const juce::String& key)
     {
         button.setTooltip (standalone ? text + " (" + key + ")" : text);
@@ -578,7 +685,8 @@ private:
     Page page = Page::rig;
     TabButton rigTab { "Rig", 7000 }, libraryTab { "Library", 7000 };
 
-    IconButton undoButton { "undo", Icons::undo (false), {} }, redoButton { "redo", Icons::undo (true), {} };
+    IconButton undoButton { "undo", Icons::undo (false), {} }, redoButton { "redo", Icons::undo (true), {} },
+               searchButton { "search", Icons::search(), {} };
     TabButton slotA { "A", 7001 }, slotB { "B", 7001 };
     int historyTicks = 0;
 
@@ -590,6 +698,8 @@ private:
     int deviceTicks = 0, settleTicks = 0;
     bool setupChecked = false, setupOpen = false;
     juce::Component::SafePointer<juce::Component> keySource;
+
+    std::unique_ptr<CommandPalette> palette;
 
     GearButton gearButton;
     WindowButton minimiseButton { WindowButton::Kind::minimise },

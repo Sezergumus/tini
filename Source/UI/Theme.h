@@ -90,8 +90,16 @@ namespace Theme
         return kerning != 0.0f ? f.withExtraKerningFactor (kerning) : f;
     }
 
-    /** Numbers use Inter as well; kept as a name so call sites say what they show. */
-    inline juce::Font mono (float size, bool bold = false) { return ui (size, bold); }
+    /** Inter with digits of equal width, for numbers that change while you look at them (knob values, meters). It only
+        has Latin letters, so names of files stay with ui(). */
+    inline juce::Font mono (float size, bool bold = false)
+    {
+        static const juce::Typeface::Ptr regular = juce::Typeface::createSystemTypefaceFor (
+            InterFontData::InterTabularRegular_ttf, (size_t) InterFontData::InterTabularRegular_ttfSize);
+        static const juce::Typeface::Ptr semiBold = juce::Typeface::createSystemTypefaceFor (
+            InterFontData::InterTabularSemiBold_ttf, (size_t) InterFontData::InterTabularSemiBold_ttfSize);
+        return juce::Font (juce::FontOptions (bold ? semiBold : regular).withHeight (size));
+    }
 
     /** A number with `decimals` places. (juce::String writes every digit when it is asked for none.) */
     inline juce::String number (double value, int decimals)

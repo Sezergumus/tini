@@ -68,13 +68,15 @@ tını is the opposite: **bring any `.nam` capture** (there are thousands of fre
 | **Amp** | Built-in amp with Drive, Low, Mid, High and Master, or a **Neural Amp Modeler** (`.nam`) model with Input, tone and *Level match* |
 | **Cabinet** | Convolution cab simulator: a guitar cab is built in, load your own IR to replace it |
 | **Pedals** | Noise gate, compressor, boost, overdrive, chorus, delay, reverb, plus **NAM pedals** (any capture, named after its model, no small limit on copies) |
-| **Signal chain** | Drag pedals and the amp to reorder. Nothing is fixed in place |
+| **Signal chain** | Drag pedals, the amp and the cab to reorder. Nothing is fixed in place. Pin a block to keep two pages side by side |
+| **Graphs** | See the tone curve over your live sound, what the gate and the compressor do, the echoes of the delay, the tail of the reverb and the cab's response |
 | **Library** | `Documents/tini` with Amps, Pedals, Cabs and Other models. Live folder watching, search, packs, filters, drag and drop |
 | **Presets** | Factory presets, save / load / rename / delete, stars and search |
 | **Audio** | ASIO on Windows for low-latency playing; real device round-trip latency (`≈ xx ms`) in the standalone |
 | **Safe start** | The standalone starts muted, so a guitar next to the speakers cannot howl. Unmute with the button or Space (can be turned off in Settings) |
+| **Knobs** | Hold Shift for fine control, right click to type, copy, reset or go back to the preset's value |
 | **Undo and A/B** | Undo and redo every change, compare two versions of a sound with one click |
-| **Shortcuts** | Standalone: Space mute, T tuner, Ctrl+Z / Ctrl+Y undo and redo, Ctrl+S save, Page Up / Page Down presets |
+| **Shortcuts** | Standalone: Space mute, T tuner, Ctrl+Z / Ctrl+Y undo and redo, Ctrl+S save, Ctrl+K search everything, Page Up / Page Down presets |
 | **Formats** | Standalone app and **VST3** (Reaper, Ableton Live 10.1+, and other VST3 hosts) |
 
 ## Install (Windows)
@@ -137,7 +139,7 @@ Tını is free software, licensed under the **GNU Affero General Public License 
 - [Neural Amp Modeler Core](https://github.com/sdatkinson/NeuralAmpModelerCore) (MIT License).
 - [Eigen](https://eigen.tuxfamily.org) (Mozilla Public License 2.0), used by the NAM core.
 - [Inter](https://rsms.me/inter/) typeface (SIL Open Font License 1.1,
-  see [third_party/fonts/Inter/OFL.txt](third_party/fonts/Inter/OFL.txt)).
+  see [third_party/fonts/Inter/OFL.txt](third_party/fonts/Inter/OFL.txt)), and a cut of it with digits of equal width.
 - Steinberg ASIO SDK 2.3.4, used under the GPLv3 option of its dual license
   (see [third_party/asiosdk/LICENSE.txt](third_party/asiosdk/LICENSE.txt)).
   ASIO is a trademark and software of Steinberg Media Technologies GmbH.

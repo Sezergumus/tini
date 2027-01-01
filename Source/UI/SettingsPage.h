@@ -76,7 +76,7 @@ public:
         auto heading = [&] (const juce::String& text, juce::Rectangle<int> area)
         {
             g.setColour (Theme::textMid);
-            g.setFont (Theme::ui (13.0f, true));
+            g.setFont (Theme::ui (14.0f, true));
             g.drawText (text, area, juce::Justification::centredLeft, false);
         };
 
@@ -87,7 +87,7 @@ public:
             g.setFont (Theme::ui (12.0f));
             g.drawText (audioInfo, audioInfoArea, juce::Justification::centredLeft, true);
             g.setColour (Theme::textLo);
-            g.setFont (Theme::ui (12.5f));
+            g.setFont (Theme::ui (12.0f));
             g.drawText ("The host application manages the audio device.", audioNote, juce::Justification::topLeft, true);
         }
 
@@ -95,7 +95,7 @@ public:
         {
             heading ("Startup", startupHeading);
             g.setColour (Theme::textHi);
-            g.setFont (Theme::ui (13.0f));
+            g.setFont (Theme::ui (14.0f));
             g.drawText ("Start muted", startMutedLabel, juce::Justification::centredLeft, false);
             g.setColour (Theme::textLo);
             g.setFont (Theme::ui (12.0f));
@@ -195,7 +195,7 @@ private:
         std::vector<std::pair<juce::String, juce::String>> list;
         if (audioPanel != nullptr)
             list = { { "Space", "Mute" }, { "T", "Tuner" }, { "Ctrl+Z / Y", "Undo, redo" },
-                     { "Ctrl+S", "Save preset" }, { "Page Up / Dn", "Presets" } };
+                     { "Ctrl+S", "Save preset" }, { "Ctrl+K", "Search" }, { "Page Up / Dn", "Presets" } };
         list.push_back ({ "Shift+drag", "Fine control" });
         list.push_back ({ "Right click", "Knob menu" });
         return list;

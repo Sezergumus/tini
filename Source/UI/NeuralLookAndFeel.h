@@ -115,7 +115,7 @@ public:
             return;
         }
 
-        idealWidth = (int) std::ceil (Theme::ui (13.0f).getStringWidthFloat (text)) + 14 + 34;
+        idealWidth = (int) std::ceil (Theme::ui (14.0f).getStringWidthFloat (text)) + 14 + 34;
         idealHeight = 28;
     }
 
@@ -143,7 +143,7 @@ public:
                                 : lit ? juce::Colours::white
                                 : textColour != nullptr ? *textColour
                                 : Theme::textHi);
-        g.setFont (Theme::ui (13.0f, isTicked));
+        g.setFont (Theme::ui (14.0f, isTicked));
         g.drawText (text, r.withTrimmedLeft (12).withTrimmedRight (30), juce::Justification::centredLeft, true);
 
         if (isTicked)
@@ -302,7 +302,15 @@ public:
         g.strokePath (chevron, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
-    juce::Font getComboBoxFont (juce::ComboBox&) override { return Theme::ui (13.0f); }
+    /** The value beside a plain slider (the reference pitch in Settings). */
+    juce::Label* createSliderTextBox (juce::Slider& slider) override
+    {
+        auto* box = juce::LookAndFeel_V4::createSliderTextBox (slider);
+        box->setFont (Theme::mono (14.0f));
+        return box;
+    }
+
+    juce::Font getComboBoxFont (juce::ComboBox&) override { return Theme::ui (14.0f); }
 
     void positionComboBoxText (juce::ComboBox& box, juce::Label& label) override
     {
@@ -342,7 +350,7 @@ public:
     }
 
     //==========================================================================
-    juce::Font getTextButtonFont (juce::TextButton&, int) override { return Theme::ui (12.5f, true); }
+    juce::Font getTextButtonFont (juce::TextButton&, int) override { return Theme::ui (12.0f, true); }
 
     /** Buttons are capsules. A button with the "primary" property is filled with the accent (Save, Load to
         amp); a toggled button is filled with its on-colour. Segments of a segmented control ("segment") sit

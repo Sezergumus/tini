@@ -1154,7 +1154,7 @@ private:
         }
 
         g.setColour (loaded || rowSelected ? Theme::textHi : Theme::textMid);
-        g.setFont (Theme::ui (13.0f, loaded));
+        g.setFont (Theme::ui (14.0f, loaded));
         g.drawText (file.getFileNameWithoutExtension(), text.removeFromTop (20.0f), juce::Justification::centredLeft, true);
 
         g.setColour (Theme::textLo);
@@ -1195,7 +1195,7 @@ private:
         g.drawText (count, text.removeFromRight (70.0f), juce::Justification::centredRight, false);
 
         g.setColour (Theme::textHi);
-        g.setFont (Theme::ui (13.0f, true));
+        g.setFont (Theme::ui (14.0f, true));
         g.drawText (line.pack, text, juce::Justification::centredLeft, true);
     }
 

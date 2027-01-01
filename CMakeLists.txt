@@ -51,13 +51,16 @@ if(MSVC)
 endif()
 
 # Inter (SIL Open Font License, see third_party/fonts/Inter/OFL.txt), embedded in the binary so the UI
-# looks the same on every machine. Regular and SemiBold are the only weights the UI uses.
+# looks the same on every machine. Regular and SemiBold are the only weights the UI uses. InterTabular is made from
+# them by make_tabular.py: digits of equal width, for numbers that change while you look at them.
 juce_add_binary_data(InterFonts
     HEADER_NAME InterFontData.h
     NAMESPACE InterFontData
     SOURCES
         third_party/fonts/Inter/Inter-Regular.ttf
-        third_party/fonts/Inter/Inter-SemiBold.ttf)
+        third_party/fonts/Inter/Inter-SemiBold.ttf
+        third_party/fonts/Inter/InterTabular-Regular.ttf
+        third_party/fonts/Inter/InterTabular-SemiBold.ttf)
 set_target_properties(InterFonts PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # Define the project as both VST3 plugin and standalone application
@@ -121,6 +124,7 @@ target_sources(Tini PRIVATE
     Source/UI/NamGuide.h
     Source/UI/PedalGraphs.h
     Source/UI/AmpGraph.h
+    Source/UI/CommandPalette.h
     Source/UI/AudioPanel.h
     Source/UI/MuteControls.h
     Source/UI/TunerView.h

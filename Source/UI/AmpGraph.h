@@ -169,7 +169,7 @@ public:
         g.setColour (tint);
         g.strokePath (line, juce::PathStrokeType (2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-        g.setFont (Theme::ui (12.0f, true));
+        g.setFont (Theme::mono (12.0f, true));
         for (int i = 0; i < 3; ++i)
         {
             const auto at = handleCentre (i);

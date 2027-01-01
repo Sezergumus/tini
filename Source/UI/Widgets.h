@@ -279,7 +279,7 @@ public:
         auto text = b.removeFromBottom (textHeight);
         nameArea = text.removeFromTop (18).translated (0, 2);
         caption.setBounds (text.removeFromBottom (26));
-        caption.setFont (Theme::ui (maxDiameter > 150 ? 20.0f : 15.0f, true));
+        caption.setFont (Theme::mono (maxDiameter > 150 ? 20.0f : 15.0f, true));
 
         const int d = juce::jmin (b.getWidth(), b.getHeight(), maxDiameter);
         slider.setBounds (b.withSizeKeepingCentre (d, d));
@@ -291,7 +291,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         g.setColour (Theme::textMid);
-        g.setFont (Theme::ui (13.0f));
+        g.setFont (Theme::ui (14.0f));
         g.drawText (name, nameArea, juce::Justification::centred, false);
     }
 
@@ -564,7 +564,7 @@ public:
         }
 
         // dB marks under the bar
-        g.setFont (Theme::ui (11.0f));
+        g.setFont (Theme::ui (12.0f));
         g.setColour (Theme::textLo);
         for (const int mark : { -48, -24, -12, 0 })
         {
@@ -703,7 +703,7 @@ private:
         g.fillPath (thumb);
 
         g.setColour (changed ? Theme::textHi : Theme::textLo);
-        g.setFont (Theme::ui (12.0f));
+        g.setFont (Theme::mono (12.0f));
         const auto text = muted ? juce::String ("Muted") : juce::String (gainDb > 0.05f ? "+" : "") + juce::String (gainDb, 1) + " dB";
         g.drawText (text, juce::Rectangle<float> (row.getRight() + 10.0f, row.getY(), valueWidth - 10.0f, row.getHeight()),
                     juce::Justification::centredLeft, false);

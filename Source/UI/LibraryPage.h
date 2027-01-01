@@ -169,7 +169,7 @@ public:
 
         searchBox.setOpaque (false);   // rounded corners
         searchBox.setTextToShowWhenEmpty ("Search", Theme::textLo);
-        searchBox.setFont (Theme::ui (13.0f));
+        searchBox.setFont (Theme::ui (14.0f));
         searchBox.setIndents (10, 7);
         searchBox.onTextChange = [this] { list.setSearch (searchBox.getText()); updateActions(); };
         addAndMakeVisible (searchBox);
@@ -292,7 +292,7 @@ public:
         if (file == juce::File())
         {
             g.setColour (Theme::textLo);
-            g.setFont (Theme::ui (12.5f));
+            g.setFont (Theme::ui (12.0f));
             g.drawFittedText (list.getNumFiles() > 0 ? "Select a file to see what you can do with it." : "", text,
                               juce::Justification::centredLeft, 2);
             return;

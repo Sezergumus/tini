@@ -90,12 +90,12 @@ public:
         g.drawText ("Tuner", titleArea, juce::Justification::centredLeft, false);
 
         g.setColour (Theme::textLo);
-        g.setFont (Theme::ui (13.0f));
+        g.setFont (Theme::ui (14.0f));
         g.drawText ("A4 = " + juce::String (processor.getTunerReferenceHz(), 0) + " Hz", titleArea.withTrimmedLeft (74),
                     juce::Justification::centredLeft, false);
 
         g.setColour (Theme::textMid);
-        g.setFont (Theme::ui (12.5f));
+        g.setFont (Theme::ui (12.0f));
         g.drawText ("Mute output", muteLabel, juce::Justification::centredRight, false);
 
         const auto tint = isInTune() ? Theme::green : Theme::textHi;

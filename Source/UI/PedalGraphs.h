@@ -41,7 +41,7 @@ inline void drawGraphHandle (juce::Graphics& g, juce::Point<float> centre, bool 
 /** The name and value at a line, on a dark pill above it (below it near the top). */
 inline void drawLineLabel (juce::Graphics& g, const juce::String& text, float x, float lineY)
 {
-    const auto font = Theme::ui (12.0f, true);
+    const auto font = Theme::mono (12.0f, true);
     auto label = juce::Rectangle<float> (font.getStringWidthFloat (text) + 18.0f, 22.0f).withX (x);
     label.setY (lineY < 34.0f ? lineY + 7.0f : lineY - 29.0f);
     g.setColour (juce::Colours::black.withAlpha (0.8f));
@@ -355,7 +355,7 @@ public:
             g.setColour (c);
             g.fillEllipse (line.getX(), line.getCentreY() - 4.0f, 8.0f, 8.0f);
             g.setColour (Theme::textHi);
-            g.setFont (Theme::ui (12.0f, true));
+            g.setFont (Theme::mono (12.0f, true));
             g.drawText (text, line.withTrimmedLeft (15.0f), juce::Justification::centredLeft, false);
         };
         legend ("Tail " + juce::String (tail, 1) + " s", colour.withAlpha (0.35f), r.getY() + 12.0f);

@@ -187,7 +187,7 @@ private:
         auto countArea = text.removeFromRight (36.0f);
 
         g.setColour (on ? Theme::textHi : Theme::textMid);
-        g.setFont (Theme::ui (13.0f, on));
+        g.setFont (Theme::ui (14.0f, on));
         g.drawText (option.label, text, juce::Justification::centredLeft, true);
 
         g.setColour (Theme::textLo);

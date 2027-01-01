@@ -821,7 +821,7 @@ public:
         const float textW = r.getWidth() - textX - 90.0f;
 
         g.setColour (Theme::textHi.withAlpha (alpha));
-        g.setFont (Theme::ui (13.0f, true));
+        g.setFont (Theme::ui (14.0f, true));
         g.drawText (Theme::titleCase (info.name), juce::Rectangle<float> (textX, r.getCentreY() - 17.0f, textW, 18.0f),
                     juce::Justification::centredLeft, true);
 

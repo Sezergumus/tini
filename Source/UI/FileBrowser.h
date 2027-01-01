@@ -191,7 +191,7 @@ public:
         const auto chevronArea = inner.removeFromRight (12.0f);
 
         g.setColour (Theme::textHi);
-        g.setFont (Theme::ui (13.0f, true));
+        g.setFont (Theme::ui (14.0f, true));
         g.drawText (text, inner.withTrimmedRight (8.0f), juce::Justification::centredLeft, true);
 
         const auto c = chevronArea.getCentre();
@@ -253,7 +253,7 @@ public:
 
         searchBox.setOpaque (false);   // rounded corners
         searchBox.setTextToShowWhenEmpty ("Search " + lowerFirst (FileLibrary::title (kind)), Theme::textLo);
-        searchBox.setFont (Theme::ui (13.0f));
+        searchBox.setFont (Theme::ui (14.0f));
         searchBox.setIndents (10, 6);
         searchBox.onTextChange = [this] { setSearch (searchBox.getText()); };
         searchBox.onEscapeKey  = [this] { closeSearch(); };
@@ -480,7 +480,7 @@ public:
         if (! searching)
         {
             g.setColour (Theme::textMid);
-            g.setFont (Theme::ui (13.0f, true));
+            g.setFont (Theme::ui (14.0f, true));
             g.drawText (FileLibrary::title (kind), titleArea.withTrimmedLeft (4), juce::Justification::centredLeft, true);
         }
 
@@ -837,7 +837,7 @@ private:
         }
 
         g.setColour (isCurrent ? Theme::textHi : Theme::textMid);
-        g.setFont (Theme::ui (13.0f, isCurrent));
+        g.setFont (Theme::ui (14.0f, isCurrent));
         g.drawText (file.getFileNameWithoutExtension(), text, juce::Justification::centredLeft, true);
     }
 

@@ -277,6 +277,32 @@ static void checkGraphsAndGuides (const juce::File& dir)
         editor->setSize (1120, 700);
         wait (100);
     }
+
+    // Ctrl+K: everything by name
+    {
+        view->togglePalette();
+        wait (100);
+        auto* palette = view->getPalette();
+        report (palette != nullptr && palette->getNumMatches() > 15, "the search opens with blocks, actions and presets");
+        shot ("new_palette.png");
+        auto type = [&] (const char* text) { palette->getSearchBox().setText (text); wait (40); };   // (the change is reported a moment later)
+        type ("rev");
+        report (palette->getNumMatches() >= 2 && palette->getMatch (0).title == "Reverb" && palette->getMatch (0).kind == "Open block", "a block in the chain comes before adding another");
+        shot ("new_palette_typed.png");
+        palette->keyPressed (juce::KeyPress (juce::KeyPress::downKey), nullptr);
+        report (palette->getSelectedRow() == 1, "the arrow keys move through the list");
+        type ("no such thing");
+        report (palette->getNumMatches() == 0, "nothing fits nonsense");
+        shot ("new_palette_none.png");
+        type ("noise open");
+        palette->choose (palette->getSelectedRow());
+        wait (100);
+        report (view->getPalette() == nullptr && bar.getSelected() == gate, "Enter opens the block and closes the search");
+        view->togglePalette();
+        view->getPalette()->close();
+        wait (50);
+        report (view->getPalette() == nullptr, "Esc closes it");
+    }
     bar.perform (reverb, BlockAction::remove);
     bar.perform (comp, BlockAction::remove);
 
@@ -808,7 +834,7 @@ void renderUiSnapshots (const juce::File& dir, const juce::String& part)
         report (chainBar->getStrip().getAmpTile().getDetail().startsWith ("Drive"),
                 "the amp tile shows Drive for the built-in amp: " + chainBar->getStrip().getAmpTile().getDetail());
         report (chainBar->getCabTile().getDetail().isNotEmpty(), "the cab tile shows its IR line: " + chainBar->getCabTile().getDetail());
-        report (chainBar->getHeight() == 176 && BlockTile::width == 132 && BlockTile::height == 104, "the chain strip uses big tiles");
+        report (chainBar->getHeight() == 160 && BlockTile::width == 132 && BlockTile::height == 104, "the chain strip uses big tiles");
 
         // footer: the meters and the Tuner live here
         if (auto* footer = findFirst<Footer> (*editor))
@@ -1183,6 +1209,35 @@ void renderUiSnapshots (const juce::File& dir, const juce::String& part)
         report (amp.browser.getNumFiles() == 2, "it lists the .nam files and nothing else (" + juce::String (amp.browser.getNumFiles()) + ")");
         report (amp.browser.getNumFiles() == 2 && amp.browser.getFile (0) == alpha && amp.browser.getFile (1) == beta, "...sorted by name");
         save (*editor, dir.getChildFile ("ui_amp_nam_browser.png"));
+
+        // beside the cab the page is narrow: the list steps aside
+        if (auto* view2 = findFirst<MainView> (*editor))
+        {
+            view2->getChain().perform (PedalCatalog::ampItem, BlockAction::pin);
+            settle();
+            report (! amp.browser.isVisible() && ! amp.modelSlot.isBrowseOpen(), "a narrow page leaves out the list");
+            save (*editor, dir.getChildFile ("ui_amp_nam_narrow.png"));
+            view2->getChain().perform (PedalCatalog::ampItem, BlockAction::pin);
+            view2->getChain().select (PedalCatalog::ampItem);
+            settle();
+            report (amp.browser.isVisible(), "...and it comes back with the room");
+
+            // the search finds the files of the library
+            const auto beta2 = FileLibrary::libraryFolder (FileLibrary::Kind::amps).getChildFile ("Beta Search.nam");
+            FileLibrary::ensureFolders();
+            beta.copyFileTo (beta2);
+            view2->togglePalette();
+            auto* palette = view2->getPalette();
+            palette->getSearchBox().setText ("beta sea");
+            settle();
+            report (palette->getNumMatches() >= 1 && palette->getMatch (0).title.startsWith ("Beta"), "Ctrl+K finds a model of the library");
+            palette->choose (0);
+            settle();
+            report (view2->getPalette() == nullptr && p.nam.getFile() == beta2, "...and loads it");
+            beta2.deleteFile();
+            p.loadNamModel (alpha);
+            settle();
+        }
 
         // picking a line loads that model
         if (amp.browser.getNumFiles() == 2)

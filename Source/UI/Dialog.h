@@ -47,7 +47,7 @@ public:
         g.fillRoundedRectangle (r, 6.0f);
 
         g.setColour (style == Style::quiet ? (highlighted ? Theme::textHi : Theme::textMid) : Theme::bg);
-        g.setFont (Theme::ui (12.5f, true));
+        g.setFont (Theme::ui (12.0f, true));
         g.drawText (getButtonText(), getLocalBounds(), juce::Justification::centred, false);
     }
 
@@ -227,7 +227,7 @@ public:
         field.id = id;
         field.label = label;
         field.editor.setOpaque (false);   // rounded corners
-        field.editor.setFont (Theme::ui (13.0f));
+        field.editor.setFont (Theme::ui (14.0f));
         field.editor.setIndents (10, 7);
         field.editor.setText (value, false);
         field.editor.setTextToShowWhenEmpty (hint, Theme::textLo);
@@ -461,7 +461,7 @@ private:
     juce::AttributedString attributed (const juce::String& text) const
     {
         juce::AttributedString s;
-        s.append (text, Theme::ui (13.0f), Theme::textMid);
+        s.append (text, Theme::ui (14.0f), Theme::textMid);
         s.setLineSpacing (2.0f);
         return s;
     }
