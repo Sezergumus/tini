@@ -15,7 +15,7 @@ Load captures of real amps, add a pedal board you can rearrange, run it standalo
 
 <br />
 
-<img src="Assets/Screenshots/tour.webp" alt="A tour of tını: the pedal chain, a pedal page, the pedal picker, the Library, the tuner and the preset list" width="900" />
+<img src="Assets/Screenshots/tour.webp" alt="A tour of tını: the pedal chain, a pedal page, two pages side by side, the search, the pedal picker, the Library, the tuner and the preset list" width="900" />
 
 </div>
 
@@ -30,13 +30,13 @@ tını is the opposite: **bring any `.nam` capture** (there are thousands of fre
 - **Plays like a rig, not a settings panel.** Your signal chain is a row of blocks. Drag the amp or any pedal to a new place and the sound follows.
 - **Your gear in one library.** Amp captures, pedal captures, cabinet IRs, sorted by what the files say about themselves. Drop files or zips on the window and they are filed for you.
 - **Honest numbers.** The standalone shows the real round-trip latency of your audio device, not the buffer size.
-- **Small and free.** One 7 MB app, AGPL-3.0 licensed, built on [JUCE](https://juce.com) and [NeuralAmpModelerCore](https://github.com/sdatkinson/NeuralAmpModelerCore).
+- **Small and free.** One 8 MB app, AGPL-3.0 licensed, built on [JUCE](https://juce.com) and [NeuralAmpModelerCore](https://github.com/sdatkinson/NeuralAmpModelerCore).
 
 ## A look around
 
 <table>
   <tr>
-    <td width="50%"><img src="Assets/Screenshots/rig.png" alt="The rig: noise gate, compressor, boost, overdrive, amp, chorus and cab in one chain" /></td>
+    <td width="50%"><img src="Assets/Screenshots/rig.png" alt="The rig: noise gate, compressor, boost, overdrive, amp, cab, delay and reverb in one chain" /></td>
     <td width="50%"><img src="Assets/Screenshots/library.png" alt="The Library page with Amps, Pedals, Cabs and Other models, filters and a details bar" /></td>
   </tr>
   <tr>
@@ -45,14 +45,22 @@ tını is the opposite: **bring any `.nam` capture** (there are thousands of fre
   </tr>
   <tr>
     <td><img src="Assets/Screenshots/picker.png" alt="The pedal picker with built-in pedals and your own NAM pedal captures" /></td>
-    <td><img src="Assets/Screenshots/pedal.png" alt="The delay pedal page with Time, Feedback and Mix knobs" /></td>
+    <td><img src="Assets/Screenshots/pedal.png" alt="The delay pedal page with its echoes on a graph and Time, Feedback and Mix knobs" /></td>
   </tr>
   <tr>
     <td valign="top"><b>Pedal picker.</b> Built-in pedals, plus any NAM capture as a pedal. Each one is named after its model, and you can have several copies.</td>
-    <td valign="top"><b>Every pedal has a page.</b> Big knobs, one bypass switch, colour-coded so you always know where you are in the chain.</td>
+    <td valign="top"><b>Every pedal has a page.</b> Big knobs, one bypass switch, and a graph of what the pedal does: here the echoes of the delay.</td>
   </tr>
   <tr>
-    <td><img src="Assets/Screenshots/tuner.png" alt="The built-in tuner showing G3 in tune" /></td>
+    <td><img src="Assets/Screenshots/two.png" alt="The compressor and the reverb open side by side" /></td>
+    <td><img src="Assets/Screenshots/search.png" alt="The search over presets, blocks and library files" /></td>
+  </tr>
+  <tr>
+    <td valign="top"><b>Two at a time.</b> Pin a block and its page stays while you open another one next to it.</td>
+    <td valign="top"><b>Search everything.</b> Ctrl+K finds blocks, presets, pedals and every file in your library.</td>
+  </tr>
+  <tr>
+    <td><img src="Assets/Screenshots/tuner.png" alt="The built-in tuner showing A2 in tune" /></td>
     <td><img src="Assets/Screenshots/presets.png" alt="The preset list with factory and user presets" /></td>
   </tr>
   <tr>
@@ -115,6 +123,8 @@ Outputs are in `build/Tini_artefacts/Release/` (`Standalone/Tini.exe` and `VST3/
 `build_and_run.ps1` builds and launches the standalone.
 
 `installer/make_release.ps1` builds the setup and the zip into `dist/` (needs [Inno Setup](https://jrsoftware.org/isinfo.php) 6.7 or newer).
+
+The pictures on this page come from `TiniTests --screenshots <dir>` and `Assets/Screenshots/make_images.py`.
 
 Headless DSP/UI tests:
 

@@ -2108,6 +2108,7 @@ void testGraphsAndTempo()
 }
 
 void renderUiSnapshots (const juce::File& dir, const juce::String& part);   // Tests/UiSnapshots.cpp
+void renderScreenshots (const juce::File& dir);                              // Tests/Screenshots.cpp
 
 int main (int argc, char** argv)
 {
@@ -2120,6 +2121,12 @@ int main (int argc, char** argv)
         // the parts do not depend on each other: "graphs", "chain", "sound", "library" or "pages" runs one of them
         // ("rig" is the last four; each run needs its own folder)
         renderUiSnapshots (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]), argc >= 4 ? argv[3] : "");
+        return 0;
+    }
+
+    if (argc >= 3 && juce::String (argv[1]) == "--screenshots")
+    {
+        renderScreenshots (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]));
         return 0;
     }
 

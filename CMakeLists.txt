@@ -226,7 +226,7 @@ endif()
 # Headless DSP tests (run: build/TiniTests_artefacts/Release/TiniTests.exe)
 juce_add_console_app(TiniTests PRODUCT_NAME "Tini Tests")
 
-target_sources(TiniTests PRIVATE Tests/DspTests.cpp Tests/UiSnapshots.cpp)
+target_sources(TiniTests PRIVATE Tests/DspTests.cpp Tests/UiSnapshots.cpp Tests/Screenshots.cpp)
 
 target_compile_definitions(TiniTests PRIVATE
     JUCE_WEB_BROWSER=0
