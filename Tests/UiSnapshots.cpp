@@ -843,12 +843,15 @@ void renderUiSnapshots (const juce::File& dir, const juce::String& part)
             report (footer->inMeter.getX() < footer->getTunerButton().getX() && footer->outMeter.getX() > footer->getTunerButton().getX(),
                     "In is on the left, Out on the right, Tuner in the middle");
 
-            // everything in the footer shares one centre line
+            // the meters fill the strip evenly, the buttons sit level with the meter lines
             const int centre = footer->getHeight() / 2;
-            report (std::abs (footer->getTunerButton().getBounds().getCentreY() - centre) <= 1
-                        && std::abs (footer->inMeter.getBounds().getCentreY() - centre) <= 1
-                        && std::abs (footer->outMeter.getBounds().getCentreY() - centre) <= 1,
-                    "the meters and the Tuner button are centred on the same line");
+            report (std::abs (footer->inMeter.getBounds().getCentreY() - centre) <= 1
+                        && std::abs (footer->outMeter.getBounds().getCentreY() - centre) <= 1, "the meters are centred on the same line");
+            const auto tuner = footer->getTunerButton().getBounds();
+            report (std::abs (tuner.getCentreX() - footer->getWidth() / 2) <= 1
+                    && std::abs (tuner.getCentreY() - footer->outMeter.getY() - footer->outMeter.getLinesCentreY()) <= 1
+                    && std::abs (tuner.getCentreY() - footer->getMuteButton().getBounds().getCentreY()) <= 1,
+                    "the Tuner button is in the middle, level with the meter lines and the mute button");
 
             // gain lines: drag sets the parameter, double click resets it
             auto& in = footer->inMeter;

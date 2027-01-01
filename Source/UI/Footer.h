@@ -9,7 +9,7 @@
 //==============================================================================
 /** The bottom strip of the Rig: the input meter on the left, the output meter on the right and the
     Tuner button in the middle. Each meter also carries a gain line (input / output level in dB).
-    Everything is centred on the strip's middle line. (The audio device text lives on the Settings page.) */
+    The buttons are at the height of the meter lines. (The audio device text lives on the Settings page.) */
 class Footer : public juce::Component
 {
 public:
@@ -61,11 +61,12 @@ public:
         auto right = b.removeFromRight (meterW);
         inMeter.setBounds (left);
         outMeter.setBounds (right);
+        const int lineY = outMeter.getY() + outMeter.getLinesCentreY();
         muteButton.setBounds (juce::Rectangle<int> (MuteButton::size, MuteButton::size)
-                                  .withCentre ({ right.getX() - 12 - MuteButton::size / 2, outMeter.getY() + outMeter.getLinesCentreY() }));
+                                  .withCentre ({ right.getX() - 12 - MuteButton::size / 2, lineY }));
 
-        // The Tuner button sits on the middle line of the strip, whatever the meters take.
-        tunerButton.setBounds (juce::Rectangle<int> (76, 28).withCentre (getLocalBounds().getCentre()));
+        // The Tuner button is in the middle of the window, at the height of the meter lines and the mute button.
+        tunerButton.setBounds (juce::Rectangle<int> (76, 28).withCentre ({ getLocalBounds().getCentreX(), lineY }));
     }
 
     juce::TextButton& getTunerButton() { return tunerButton; }
