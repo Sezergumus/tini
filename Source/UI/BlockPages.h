@@ -1140,7 +1140,7 @@ public:
         shown = block;
         pedalPage.reset();
 
-        const bool isPedal = block != PedalCatalog::ampItem && block != cabBlock;
+        const bool isPedal = PedalCatalog::isPedal (block);
         if (isPedal)
         {
             pedalPage = std::make_unique<PedalPage> (block, processor);

@@ -115,7 +115,7 @@ public:
     float getTunerReferenceHz() const { return tunerReferenceHz.load(); }
     void setTunerReferenceHz(float hz) { tunerReferenceHz.store(juce::jlimit(415.0f, 466.0f, hz)); }
 
-    /** Order of the pedals and the amp in the signal chain (item numbers, see PedalCatalog).
+    /** Order of the pedals, the amp and the cab in the signal chain (item numbers, see PedalCatalog).
         Safe to call from the UI while audio is running. Items whose "added" switch is off are
         parked in the order and not processed. */
     PedalCatalog::ChainOrder getChainOrder() const;
@@ -174,6 +174,7 @@ private:
     void processPedal(int item, juce::AudioBuffer<float>& buffer, juce::dsp::ProcessContextReplacing<float>& context);
     bool isPedalActive(int item) const;
     void processAmp(juce::AudioBuffer<float>& buffer, juce::dsp::ProcessContextReplacing<float>& context);
+    void processCab(juce::dsp::ProcessContextReplacing<float>& context);
 
     // The UI writes `chainOrder` under the lock; the audio thread copies it into `audioOrder`
     // with a try-lock once per block (it keeps the previous order if the UI holds the lock).
@@ -190,7 +191,7 @@ private:
         std::array<std::atomic<float>*, 4> knob {};
         float value (int i) const { return knob[(size_t) i]->load(); }
     };
-    std::array<PedalParams, PedalCatalog::numItems> pedalParams;   // indexed by item (the amp's slot stays empty)
+    std::array<PedalParams, PedalCatalog::numItems> pedalParams;   // indexed by item (the slots of the amp and the cab stay empty)
 
     std::atomic<float>* ampTypeParam = nullptr;
     std::atomic<float>* namInParam = nullptr;

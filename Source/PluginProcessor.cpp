@@ -43,7 +43,7 @@ TiniAudioProcessor::TiniAudioProcessor()
 
     for (int item = 0; item < PedalCatalog::numItems; ++item)
     {
-        if (PedalCatalog::isAmp(item))
+        if (! PedalCatalog::isPedal(item))
             continue;
 
         auto& cache = pedalParams[(size_t) item];
@@ -250,7 +250,7 @@ void TiniAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     juce::dsp::AudioBlock<float> block(buffer);
     juce::dsp::ProcessContextReplacing<float> context(block);
 
-    // 3. THE CHAIN: pedals and the amp, in the order the user arranged them
+    // 3. THE CHAIN: pedals, the amp and the cab, in the order the user arranged them
     {
         const juce::SpinLock::ScopedTryLockType lock(chainLock);
         if (lock.isLocked())
@@ -262,6 +262,11 @@ void TiniAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         if (PedalCatalog::isAmp(item))
         {
             processAmp(buffer, context);
+            continue;
+        }
+        if (PedalCatalog::isCab(item))
+        {
+            processCab(context);
             continue;
         }
 
@@ -473,10 +478,14 @@ void TiniAudioProcessor::processAmp (juce::AudioBuffer<float>& buffer,
     }
 
     eqChain.process(context);
+}
 
+void TiniAudioProcessor::processCab (juce::dsp::ProcessContextReplacing<float>& context)
+{
     // Cab sim (IR) and its low / high cut. Coefficients are only rebuilt when the knob moves.
     cabSimulator.process(context);
 
+    const auto sr = getSampleRate();
     const float lowHz = apvts.getRawParameterValue("CAB_LOWCUT")->load();
     const float highHz = juce::jmin(apvts.getRawParameterValue("CAB_HIGHCUT")->load(), (float)(sr * 0.49));
 

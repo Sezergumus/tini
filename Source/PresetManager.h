@@ -346,7 +346,7 @@ private:
 
     //==========================================================================
     /** Builds a factory preset. `chain` lists what is in the signal path, in order; use
-        PedalCatalog::ampItem for the amp. Add-on pedals that are listed are switched into the
+        PedalCatalog::ampItem for the amp (the cab follows it). Add-on pedals that are listed are switched into the
         chain, the ones that are not listed are left out (and parked at the end of the order). */
     static Preset factory (const char* name, std::initializer_list<int> chain,
                            std::initializer_list<std::pair<const char*, float>> values)
@@ -361,7 +361,7 @@ private:
         {
             items.push_back (item);
 
-            if (item != PedalCatalog::ampItem)
+            if (PedalCatalog::isPedal (item))
                 preset.values[PedalCatalog::addedId (item)] = 1.0f;
         }
 

@@ -7,9 +7,8 @@
 #include "Icons.h"
 
 //==============================================================================
-/** The Cab is a block of the Rig like the amp and the pedals, but it is not part of the chain order:
-    it always sits at the end. Its block id is the first number after the chain items. */
-constexpr int cabBlock = PedalCatalog::numItems;
+/** The block id of the cab: its item in the chain order, like every other block. */
+constexpr int cabBlock = PedalCatalog::cabItem;
 
 /** Colour of the page that belongs to a block: cyan for the amp and the cab, the soft colour of
     the category for a pedal. */
@@ -130,18 +129,18 @@ private:
 //==============================================================================
 /** One block in the chain strip: a pedal, the amp or the cab. It shows a dot in the colour of the
     block (the bypass switch on a pedal), the name and one line with the main value ("Time 380 ms",
-    the model name, the IR name). Click it to open its page; pedals and the amp can be dragged. */
+    the model name, the IR name). Click it to open its page, drag it to another place in the chain. */
 class BlockTile : public juce::Component, public juce::TooltipClient
 {
 public:
     static constexpr int width = 132, height = 104;
     static constexpr int minWidth = 96;   // in a long chain the tiles shrink down to this
 
-    /** `block` is a pedal item (see PedalCatalog), PedalCatalog::ampItem or cabBlock. */
+    /** `block` is an item of the chain (see PedalCatalog). */
     BlockTile (int blockId, juce::AudioProcessorValueTreeState& state)
         : block (blockId), apvts (state), tint (blockColour (blockId))
     {
-        const bool isPedal = block != PedalCatalog::ampItem && block != cabBlock;
+        const bool isPedal = PedalCatalog::isPedal (block);
 
         dot.setTint (tint);
         dot.setSwitchable (isPedal);
@@ -165,13 +164,13 @@ public:
         addAndMakeVisible (menuButton);
 
         addMouseListener (this, true);   // hover over the dot or the menu button counts as hover over the tile
-        setMouseCursor (block == cabBlock ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::DraggingHandCursor);
+        setMouseCursor (juce::MouseCursor::DraggingHandCursor);
     }
 
     int getBlock() const { return block; }
     int getItem() const { return block; }
     juce::Colour getColour() const { return tint; }
-    bool isActive() const { return block == PedalCatalog::ampItem || block == cabBlock || dot.getToggleState(); }
+    bool isActive() const { return ! isPedalBlock() || dot.getToggleState(); }
 
     /** The bypass dot of a pedal tile (tests click it). */
     juce::Button& getDot() { return dot; }
@@ -214,7 +213,6 @@ public:
 
     std::function<void()> onMenu;
     TileMenuButton& getMenuButton() { return menuButton; }
-    std::function<void()> onClick;   // set for tiles that handle their own click (the cab)
 
     /** Called from the UI timer so host automation of the bypass state and the knob is reflected too. */
     bool refresh()
@@ -297,12 +295,6 @@ public:
     void mouseEnter (const juce::MouseEvent&) override { updateHover(); }
     void mouseExit  (const juce::MouseEvent&) override { updateHover(); }
 
-    void mouseUp (const juce::MouseEvent& e) override
-    {
-        if (e.originalComponent == this && e.mouseWasClicked() && ! e.mods.isPopupMenu() && onClick)
-            onClick();
-    }
-
 private:
     bool isFilled() const            { return selected && isActive(); }
 
@@ -320,7 +312,7 @@ private:
     static juce::Font detailFont()   { return Theme::ui (12.0f); }
     bool detailFits() const          { return detailFont().getStringWidthFloat (detail) <= textWidth(); }
 
-    bool isPedalBlock() const { return block != PedalCatalog::ampItem && block != cabBlock; }
+    bool isPedalBlock() const { return PedalCatalog::isPedal (block); }
 
     void updateHover()
     {
@@ -366,12 +358,12 @@ private:
 };
 
 //==============================================================================
-/** The scrolling row of chain blocks (pedals and the amp, in signal order). Blocks can be dragged
+/** The scrolling row of chain blocks (pedals, the amp and the cab, in signal order). Blocks can be dragged
     sideways to change their place in the chain; a click without a drag selects the block. */
 class ChainStrip : public juce::Component, private juce::Timer
 {
 public:
-    /** One thing in the chain: a catalog pedal item, or PedalCatalog::ampItem. */
+    /** One thing in the chain: a pedal, the amp or the cab. */
     struct Item
     {
         int id;
@@ -379,10 +371,13 @@ public:
     };
 
     explicit ChainStrip (TiniAudioProcessor& p)
-        : processor (p), apvts (p.apvts), ampTile (PedalCatalog::ampItem, p.apvts)
+        : processor (p), apvts (p.apvts), ampTile (PedalCatalog::ampItem, p.apvts), cabTile (cabBlock, p.apvts)
     {
-        addAndMakeVisible (ampTile);
-        ampTile.addMouseListener (this, false);
+        for (auto* tile : { &ampTile, &cabTile })
+        {
+            addAndMakeVisible (tile);
+            tile->addMouseListener (this, false);
+        }
     }
 
     /** True if this pedal item (type + copy) is part of the signal chain. */
@@ -428,9 +423,9 @@ public:
 
         for (int id : processor.getChainOrder())
         {
-            if (id == PedalCatalog::ampItem)
+            if (! PedalCatalog::isPedal (id))
             {
-                items.push_back ({ id, &ampTile });
+                items.push_back ({ id, PedalCatalog::isAmp (id) ? &ampTile : &cabTile });
                 continue;
             }
 
@@ -453,6 +448,7 @@ public:
     }
 
     BlockTile& getAmpTile() { return ampTile; }
+    BlockTile& getCabTile() { return cabTile; }
 
     /** Positions every item for the given height and resizes the strip to fit. In a long chain first the
         gaps and then the tiles get narrower to stay inside `available`; past that the strip scrolls. */
@@ -705,7 +701,7 @@ private:
 
     TiniAudioProcessor& processor;
     juce::AudioProcessorValueTreeState& apvts;
-    BlockTile ampTile;
+    BlockTile ampTile, cabTile;
     juce::ComponentAnimator animator;
 
     std::vector<Item> items;
@@ -833,13 +829,13 @@ private:
 };
 
 //==============================================================================
-/** The top of the Rig: the chain of pedals and the amp, the "+" button and the fixed cab block.
+/** The top of the Rig: the chain of pedals, the amp and the cab, and the "+" button.
     Clicking a block selects it (onSelect), the page below shows it. */
 class ChainBar : public juce::Component
 {
 public:
     explicit ChainBar (TiniAudioProcessor& p)
-        : processor (p), apvts (p.apvts), strip (p), cabTile (cabBlock, p.apvts)
+        : processor (p), apvts (p.apvts), strip (p)
     {
         viewport.setViewedComponent (&strip, false);
         viewport.setScrollBarsShown (false, true);
@@ -847,15 +843,12 @@ public:
         addAndMakeVisible (viewport);
 
         addAndMakeVisible (addButton);
-        addAndMakeVisible (cabTile);
 
         strip.onOrderChanged = [this] (const std::vector<int>& visible) { applyVisibleOrder (visible); };
         strip.onItemClicked  = [this] (int block) { select (block); };
         addButton.onClick    = [this] { if (onAddRequested) onAddRequested(); };
         strip.onItemMenu     = [this] (int block) { showMenu (block); };
-        cabTile.onClick      = [this] { select (cabBlock); };
-        cabTile.onMenu       = [this] { showMenu (cabBlock); };
-        cabTile.addMouseListener (this, false);   // its right click: mouseDown below
+        strip.getCabTile().onMenu = [this] { showMenu (cabBlock); };
         strip.getAmpTile().onMenu = [this] { showMenu (PedalCatalog::ampItem); };
 
         rebuild();
@@ -877,7 +870,6 @@ public:
     {
         selected = block;
         strip.setSelected (block);
-        cabTile.setSelected (block == cabBlock);
         scrollToSelected();
 
         if (onSelect)
@@ -889,7 +881,7 @@ public:
 
     bool canPerform (int block, BlockAction action) const
     {
-        const bool isPedal = block != PedalCatalog::ampItem && block != cabBlock;
+        const bool isPedal = PedalCatalog::isPedal (block);
         const auto order = strip.getItemOrder();
 
         switch (action)
@@ -897,8 +889,8 @@ public:
             case BlockAction::toggle:
             case BlockAction::remove:     return isPedal;
             case BlockAction::duplicate:  return isPedal && ChainStrip::firstFreeCopy (apvts, PedalCatalog::typeOf (block)) >= 0;
-            case BlockAction::moveLeft:   return block != cabBlock && ! order.empty() && order.front() != block;
-            case BlockAction::moveRight:  return block != cabBlock && ! order.empty() && order.back() != block;
+            case BlockAction::moveLeft:   return ! order.empty() && order.front() != block;
+            case BlockAction::moveRight:  return ! order.empty() && order.back() != block;
             case BlockAction::resetKnobs: return true;
         }
         return false;
@@ -960,17 +952,14 @@ public:
         juce::PopupMenu menu;
         auto add = [&] (BlockAction action, const juce::String& text) { menu.addItem ((int) action, text, canPerform (block, action)); };
 
-        if (block != PedalCatalog::ampItem && block != cabBlock)
+        if (PedalCatalog::isPedal (block))
         {
             add (BlockAction::toggle, tile->isActive() ? "Bypass" : "Turn on");
             add (BlockAction::duplicate, "Duplicate");
             menu.addSeparator();
         }
-        if (block != cabBlock)
-        {
-            add (BlockAction::moveLeft, "Move left");
-            add (BlockAction::moveRight, "Move right");
-        }
+        add (BlockAction::moveLeft, "Move left");
+        add (BlockAction::moveRight, "Move right");
         add (BlockAction::resetKnobs, block == cabBlock ? "Reset filters" : "Reset knobs");
         if (canPerform (block, BlockAction::remove))
         {
@@ -989,19 +978,13 @@ public:
     BlockTile* tileOf (int block)
     {
         if (block == cabBlock)
-            return &cabTile;
+            return &strip.getCabTile();
         if (block == PedalCatalog::ampItem)
             return &strip.getAmpTile();
         for (auto* tile : strip.pedals)
             if (tile->getBlock() == block)
                 return tile;
         return nullptr;
-    }
-
-    void mouseDown (const juce::MouseEvent& e) override
-    {
-        if (e.originalComponent == &cabTile && e.mods.isPopupMenu())
-            showMenu (cabBlock);
     }
 
     /** Called from the UI timer: reflects automation and state changes. */
@@ -1021,11 +1004,6 @@ public:
         auto b = getLocalBounds();
         const int h = b.getHeight();
 
-        // same row as the tiles of the strip (the strip leaves 8 px for its scroll bar)
-        cabTile.setBounds (juce::Rectangle<int> (b.getRight() - BlockTile::width, (h - 8 - BlockTile::height) / 2,
-                                                 BlockTile::width, BlockTile::height));
-        b.removeFromRight (BlockTile::width);
-        b.removeFromRight (24);
         // on the signal line: the centre of the tiles, which leave 8 px for the scroll bar
         addButton.setBounds (juce::Rectangle<int> (b.removeFromRight (AddButton::size).getX(), (h - 8 - AddButton::size) / 2,
                                                    AddButton::size, AddButton::size));
@@ -1038,15 +1016,15 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        // the signal line runs behind everything, from the first block to the cab
+        // the signal line runs behind everything, from the first block to the "+"
         const float y = (float) getHeight() * 0.5f - 4.0f;
         g.setGradientFill (juce::ColourGradient (Theme::purple.withAlpha (0.5f), (float) viewport.getX(), y,
-                                                 Theme::cabColour.withAlpha (0.5f), (float) cabTile.getX(), y, false));
-        g.fillRect ((float) viewport.getX(), y - 1.0f, (float) (cabTile.getX() - viewport.getX()), 2.0f);
+                                                 Theme::cabColour.withAlpha (0.5f), (float) addButton.getX(), y, false));
+        g.fillRect ((float) viewport.getX(), y - 1.0f, (float) (addButton.getX() - viewport.getX()), 2.0f);
     }
 
     ChainStrip& getStrip() { return strip; }
-    BlockTile& getCabTile() { return cabTile; }
+    BlockTile& getCabTile() { return strip.getCabTile(); }
     AddButton& getAddButton() { return addButton; }
 
     /** Puts the first unused copy of a built-in pedal type into the chain and opens its page. */
@@ -1081,7 +1059,7 @@ private:
     {
         juce::uint64 mask = 0;
         for (int item = 0; item < PedalCatalog::numItems; ++item)
-            if (! PedalCatalog::isAmp (item) && ChainStrip::isInChain (apvts, item))
+            if (PedalCatalog::isPedal (item) && ChainStrip::isInChain (apvts, item))
                 mask |= (juce::uint64) 1 << item;
         return mask;
     }
@@ -1099,7 +1077,7 @@ private:
         strip.setSelected (selected);
 
         // the selected pedal left the chain: fall back to the amp
-        if (selected != PedalCatalog::ampItem && selected != cabBlock && ! ChainStrip::isInChain (apvts, selected))
+        if (PedalCatalog::isPedal (selected) && ! ChainStrip::isInChain (apvts, selected))
             select (PedalCatalog::ampItem);
 
         addButton.setEnabled (anyPedalLeft());
@@ -1157,7 +1135,7 @@ private:
             }
         }
 
-        cabTile.setDetail (processor.loadedIrFile.existsAsFile() ? processor.loadedIrFile.getFileNameWithoutExtension()
+        strip.getCabTile().setDetail (processor.loadedIrFile.existsAsFile() ? processor.loadedIrFile.getFileNameWithoutExtension()
                                                                  : juce::String ("Built-in"));
     }
 
@@ -1246,7 +1224,6 @@ private:
     ChainStrip strip;
     juce::Viewport viewport;
     AddButton addButton;
-    BlockTile cabTile;
     int selected = PedalCatalog::ampItem;
     juce::uint64 shownMask = 0;
     PedalCatalog::ChainOrder shownOrder {};

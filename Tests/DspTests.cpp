@@ -509,6 +509,38 @@ namespace
         const float ratio = rms (after, 0, from) / rms (before, 0, from);
         check (ratio > 1.1f, "moving the boost behind the overdrive changes the sound (level x" + juce::String (ratio, 2) + ")");
 
+        // The cab is a block of its own: an overdrive sounds different in front of it and behind it.
+        {
+            auto move = [&] (bool behind)
+            {
+                std::vector<int> items (order.begin(), order.end());
+                items.erase (std::find (items.begin(), items.end(), 3));
+                items.insert (std::find (items.begin(), items.end(), PedalCatalog::cabItem) + (behind ? 1 : 0), 3);
+                PedalCatalog::ChainOrder moved {};
+                std::copy (items.begin(), items.end(), moved.begin());
+                return sineThrough (0.5f, [&] (auto& p) { addPedal (p, "OD"); setParam (p, "OD_ON", 1.0f); setParam (p, "OD_GAIN", 10.0f); setParam (p, "CAB_HIGHCUT", 4000.0f); p.setChainOrder (moved); });
+            };
+            const auto inFront = move (false), behind = move (true);
+            const float change = differenceRms (inFront, behind, from) / rms (behind, 0, from);
+            check (change > 0.01f, "the cab works where it stands in the chain (change " + juce::String (change, 3) + ")");
+        }
+
+        // Orders from before that (34 items, the cab inside the amp) get the cab right behind the amp: the same sound.
+        {
+            auto moved = order;
+            std::swap (moved[0], moved[5]);   // the amp first
+            juce::StringArray text;
+            for (int item : moved)
+                if (! PedalCatalog::isCab (item))
+                    text.add (juce::String (item));
+            PedalCatalog::ChainOrder migrated {};
+            check (text.size() == 34 && PedalCatalog::orderFromString (text.joinIntoString (","), migrated)
+                       && migrated[0] == PedalCatalog::ampItem && migrated[1] == PedalCatalog::cabItem && PedalCatalog::isValidOrder (migrated),
+                   "an order from before the cab was a block puts it right behind the amp");
+            text.set (3, text[4]);
+            check (! PedalCatalog::orderFromString (text.joinIntoString (","), migrated), "...and a broken one is still refused");
+        }
+
         // Garbage orders are rejected and leave the chain as it was.
         {
             Prepared p;
@@ -1313,7 +1345,7 @@ namespace
             const auto ampAt = (int) (std::find (migrated.begin(), migrated.end(), PedalCatalog::ampItem) - migrated.begin());
             check (PedalCatalog::isValidOrder (migrated) && ampAt == 1 && migrated[0] == capture,
                    "...the new pedal is parked right before the amp: " + PedalCatalog::orderToString (migrated));
-            check (migrated[2] == 6 && migrated[3] == 0 && migrated[4] == 1, "...and the old items keep their places");
+            check (migrated[2] == PedalCatalog::cabItem && migrated[3] == 6 && migrated[4] == 0 && migrated[5] == 1, "...and the old items keep their places");
 
             // a second copy of a pedal keeps being the same pedal under the new numbering
             const juce::String copies = "0,1,2,3,21,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20";
@@ -1442,7 +1474,8 @@ namespace
             // an order of the layout before the pool grew (25 entries) is kept as it is
             {
                 const auto base = PedalCatalog::defaultOrder();
-                std::vector<int> old (base.begin(), base.begin() + PedalCatalog::ampItem + 1);
+                std::vector<int> old (base.begin(), base.begin() + PedalCatalog::ampItem + 2);
+                old.erase (std::find (old.begin(), old.end(), PedalCatalog::cabItem));
                 std::swap (old[0], old[4]);
 
                 juce::StringArray text;
@@ -1956,10 +1989,12 @@ void renderUiSnapshots (const juce::File& dir, const juce::String& part);   // T
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
+    std::setvbuf (stdout, nullptr, _IONBF, 0);   // what was printed before a crash is not lost
 
     if (argc >= 3 && juce::String (argv[1]) == "--snapshots")
     {
-        // the two halves do not depend on each other: "graphs" or "rig" runs one of them (each needs its own folder)
+        // the parts do not depend on each other: "graphs", "chain", "sound", "library" or "pages" runs one of them
+        // ("rig" is the last four; each run needs its own folder)
         renderUiSnapshots (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]), argc >= 4 ? argv[3] : "");
         return 0;
     }

@@ -65,7 +65,7 @@ namespace
     {
         juce::StringArray parts;
         for (int id : order)
-            parts.add (id == PedalCatalog::ampItem ? juce::String ("AMP") : PedalCatalog::displayName (id));
+            parts.add (PedalCatalog::isAmp (id) ? juce::String ("AMP") : PedalCatalog::isCab (id) ? juce::String ("CAB") : PedalCatalog::displayName (id));
         return parts.joinIntoString (" > ");
     }
 }
@@ -108,8 +108,9 @@ static void checkGraphsAndGuides (const juce::File& dir)
     bar.perform (od, BlockAction::duplicate);
     const int od2 = PedalCatalog::makeItem (od, 1);
     auto order = bar.getStrip().getItemOrder();
-    report (order == std::vector<int> ({ comp, od, od2, PedalCatalog::ampItem }) && bar.getSelected() == od2
+    report (order == std::vector<int> ({ comp, od, od2, PedalCatalog::ampItem, cabBlock }) && bar.getSelected() == od2
                 && std::abs (get ("OD_GAIN_2") - 8.0f) < 0.01f, "Duplicate puts a copy with the same settings right after the pedal");
+    bar.perform (od2, BlockAction::moveRight);
     bar.perform (od2, BlockAction::moveRight);
     order = bar.getStrip().getItemOrder();
     report (order.back() == od2 && ! bar.canPerform (od2, BlockAction::moveRight), "Move right swaps with the next block and stops at the end");
@@ -118,11 +119,14 @@ static void checkGraphsAndGuides (const juce::File& dir)
     bar.perform (od2, BlockAction::remove);
     bar.perform (od, BlockAction::remove);
     bar.perform (comp, BlockAction::remove);
-    report (bar.getStrip().getItemOrder() == std::vector<int> ({ PedalCatalog::ampItem }) && bar.getSelected() == PedalCatalog::ampItem,
+    report (bar.getStrip().getItemOrder() == std::vector<int> ({ PedalCatalog::ampItem, cabBlock }) && bar.getSelected() == PedalCatalog::ampItem,
             "every pedal can be removed, the first compressor and overdrive too");
     shot ("new_chain_empty.png");
-    report (! bar.canPerform (PedalCatalog::ampItem, BlockAction::remove) && ! bar.canPerform (cabBlock, BlockAction::moveLeft),
-            "the amp cannot be removed, the cab cannot be moved");
+    report (! bar.canPerform (PedalCatalog::ampItem, BlockAction::remove) && ! bar.canPerform (cabBlock, BlockAction::remove),
+            "the amp and the cab cannot be removed");
+    bar.perform (cabBlock, BlockAction::moveLeft);
+    report (bar.getStrip().getItemOrder() == std::vector<int> ({ cabBlock, PedalCatalog::ampItem }), "the cab moves on its own, even in front of the amp");
+    bar.perform (cabBlock, BlockAction::moveRight);
     bar.showMenu (PedalCatalog::ampItem);
     report (juce::PopupMenu::dismissAllActiveMenus(), "the menu of a block opens");   // (at once: without the focus it closes by itself)
     wait (100);
@@ -278,7 +282,7 @@ void renderUiSnapshots (const juce::File& dir, const juce::String& part)
 {
     dir.createDirectory();
     FileLibrary::useTrash() = false;
-    if (part != "rig")
+    if (part.isEmpty() || part == "graphs")
         checkGraphsAndGuides (dir);
     if (part == "graphs")
         return;
@@ -287,6 +291,9 @@ void renderUiSnapshots (const juce::File& dir, const juce::String& part)
     FileLibrary::rootOverride() = dir.getChildFile ("tini_library_tmp");
     FileLibrary::rootOverride().deleteRecursively();
     FileLibrary::useTrash() = false;
+
+    // one part of the rest alone ("chain", "sound", "library", "pages"), so they can run side by side
+    auto wanted = [&part] (const char* name) { return part.isEmpty() || part == "rig" || part == name; };
 
     TiniAudioProcessor p;
     const auto presetFolder = dir.getChildFile ("presets_tmp");   // never touch the user's real presets
@@ -326,7 +333,10 @@ void renderUiSnapshots (const juce::File& dir, const juce::String& part)
     auto* firstBar = findFirst<ChainBar> (*editor);
     report (firstBar != nullptr && firstBar->canPerform (0, BlockAction::remove), "an added pedal can be removed");
 
-    if (firstBar != nullptr)
+    if (! wanted ("chain"))
+    {
+    }
+    else if (firstBar != nullptr)
     {
         const bool gateBefore = p.apvts.getRawParameterValue ("GATE_ADDED")->load() > 0.5f;
         firstBar->perform (0, BlockAction::remove);
@@ -351,7 +361,10 @@ void renderUiSnapshots (const juce::File& dir, const juce::String& part)
     auto* view0 = findFirst<MainView> (*editor);
     report (addButton != nullptr, "the chain bar has a + button");
 
-    if (addButton != nullptr)
+    if (! wanted ("chain"))
+    {
+    }
+    else if (addButton != nullptr)
     {
         addButton->triggerClick();
         settleLoop (300);
@@ -418,7 +431,10 @@ void renderUiSnapshots (const juce::File& dir, const juce::String& part)
     settle();
     settleLoop (300);
 
-    if (auto* panel = findFirst<ChainBar> (*editor))
+    if (! wanted ("chain"))
+    {
+    }
+    else if (auto* panel = findFirst<ChainBar> (*editor); panel != nullptr)
     {
         auto& strip = panel->getStrip();
 
@@ -432,7 +448,7 @@ void renderUiSnapshots (const juce::File& dir, const juce::String& part)
         auto* ampNode = &strip.getAmpTile();
 
         // the NAM pedal is not in the chain at first: it is parked right before the amp
-        constexpr int gate = 0, comp = 1, boost = 2, od = 3, chorus = 4, delay = 5, reverb = 6, capture = 7, amp = PedalCatalog::ampItem;
+        constexpr int gate = 0, comp = 1, boost = 2, od = 3, chorus = 4, delay = 5, reverb = 6, capture = 7, amp = PedalCatalog::ampItem, cab = cabBlock;
         auto order = [&] { return p.getChainOrder(); };
         auto sameAs = [&] (std::initializer_list<int> expected)
         {
@@ -448,7 +464,7 @@ void renderUiSnapshots (const juce::File& dir, const juce::String& part)
         };
 
         report (ampNode != nullptr, "the amp is an item of the chain");
-        report (sameAs ({ gate, comp, boost, od, capture, amp, chorus, delay, reverb }), "the chain starts in the default order");
+        report (sameAs ({ gate, comp, boost, od, capture, amp, cab, chorus, delay, reverb }), "the chain starts in the default order");
 
         // a click without moving must not reorder anything
         if (auto* b = pedalOf (boost))
@@ -456,7 +472,7 @@ void renderUiSnapshots (const juce::File& dir, const juce::String& part)
             strip.startDrag (*b, b->getBounds().getCentre());
             strip.dragTo (b->getBounds().getCentre() + juce::Point<int> (2, 0));
             strip.endDrag();
-            report (sameAs ({ gate, comp, boost, od, capture, amp, chorus, delay, reverb }), "a click on the grip does not reorder");
+            report (sameAs ({ gate, comp, boost, od, capture, amp, cab, chorus, delay, reverb }), "a click on the grip does not reorder");
         }
 
         // carry the boost pedal over the overdrive and the amp, and set it down after the amp
@@ -467,12 +483,12 @@ void renderUiSnapshots (const juce::File& dir, const juce::String& part)
             save (*editor, dir.getChildFile ("ui_dragging.png"));
 
             const auto here = b->getBounds().getCentre();
-            for (int x = here.x; x <= pedalOf (chorus)->getBounds().getCentreX() + 10; x += 20)
+            for (int x = here.x; x <= strip.getCabTile().getBounds().getCentreX() + 10; x += 20)
                 strip.dragTo ({ x, here.y });
             strip.endDrag();
             settleLoop (300);
 
-            report (sameAs ({ gate, comp, od, amp, capture, boost, chorus, delay, reverb }),
+            report (sameAs ({ gate, comp, od, amp, capture, cab, boost, chorus, delay, reverb }),
                     "dragging the boost across the amp moves it after the amp: " + orderToString (order()));
             report (pedalOf (boost)->getX() > ampNode->getX() && pedalOf (boost)->getX() < pedalOf (chorus)->getX(),
                     "the pedals settle into their new places on screen");
@@ -485,7 +501,7 @@ void renderUiSnapshots (const juce::File& dir, const juce::String& part)
             drag (*ampNode, pedalOf (gate)->getBounds().getCentreX() - 40, 30);
             strip.endDrag();
             settleLoop (300);
-            report (sameAs ({ amp, gate, comp, od, capture, boost, chorus, delay, reverb }),
+            report (sameAs ({ amp, gate, comp, od, capture, cab, boost, chorus, delay, reverb }),
                     "the amp can be dragged to the front: " + orderToString (order()));
         }
 
@@ -516,7 +532,10 @@ void renderUiSnapshots (const juce::File& dir, const juce::String& part)
     auto* blocks = findFirst<BlockEditor> (*editor);
     report (chainBar != nullptr && blocks != nullptr, "the editor has a chain bar and a block editor");
 
-    if (chainBar != nullptr && blocks != nullptr)
+    if (! wanted ("chain"))
+    {
+    }
+    else if (chainBar != nullptr && blocks != nullptr)
     {
         // a click is a mouse down and up on the tile without moving
         auto click = [&] (juce::Component& tile)
@@ -526,15 +545,8 @@ void renderUiSnapshots (const juce::File& dir, const juce::String& part)
             const juce::Point<float> pos (6.0f, 6.0f);
             juce::MouseEvent down (source, pos, juce::ModifierKeys(), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &tile, &tile, now, pos, now, 1, false);
             auto& strip = chainBar->getStrip();
-            if (&tile == &chainBar->getCabTile())
-            {
-                tile.mouseUp (down);
-            }
-            else
-            {
-                strip.mouseDown (down.getEventRelativeTo (&strip));
-                strip.mouseUp (down.getEventRelativeTo (&strip));
-            }
+            strip.mouseDown (down.getEventRelativeTo (&strip));
+            strip.mouseUp (down.getEventRelativeTo (&strip));
             settleLoop (50);
         };
 
@@ -574,7 +586,7 @@ void renderUiSnapshots (const juce::File& dir, const juce::String& part)
         save (*editor, dir.getChildFile ("ui_page_cab.png"));
 
         auto order = chainBar->getStrip().getItemOrder();
-        report (std::find (order.begin(), order.end(), cabBlock) == order.end(), "the cab is not a draggable item of the chain");
+        report (std::find (order.begin(), order.end(), cabBlock) != order.end(), "the cab is an item of the chain like the others");
 
         // the open pedal is removed: back to the amp
         if (delayTile != nullptr)
@@ -585,6 +597,12 @@ void renderUiSnapshots (const juce::File& dir, const juce::String& part)
         settleLoop (300);
         report (blocks->getShownBlock() == PedalCatalog::ampItem && chainBar->getSelected() == PedalCatalog::ampItem,
                 "removing the open pedal falls back to the amp page");
+
+        // the chain was rebuilt: the tiles are new ones
+        gateTile = nullptr;
+        for (auto* t : chainBar->getStrip().pedals)
+            if (t->getItem() == 0)
+                gateTile = t;
 
         // a pedal's bypass switch is bound to its parameter
         if (gateTile != nullptr)
@@ -677,7 +695,10 @@ void renderUiSnapshots (const juce::File& dir, const juce::String& part)
 
     //==========================================================================
     // NAM amp slot: type switch and model slot.
-    if (blocks != nullptr)
+    if (! wanted ("sound"))
+    {
+    }
+    else if (blocks != nullptr)
     {
         auto& amp = blocks->getAmpPage();
         const auto model = juce::File (__FILE__).getParentDirectory().getChildFile ("models").getChildFile ("test_wavenet.nam");
@@ -747,7 +768,10 @@ void renderUiSnapshots (const juce::File& dir, const juce::String& part)
     settle();
     settleLoop (300);
 
-    if (auto* bar = findFirst<PresetBar> (*editor))
+    if (! wanted ("sound"))
+    {
+    }
+    else if (auto* bar = findFirst<PresetBar> (*editor); bar != nullptr)
     {
         auto& nameBtn = bar->getNameButton();
         auto shownName = [&] { return nameBtn.getDisplayedName(); };
@@ -962,7 +986,10 @@ void renderUiSnapshots (const juce::File& dir, const juce::String& part)
 
     //==========================================================================
     // Model / IR browser: the list of the loaded file's folder, the arrows and the Browse switch.
-    if (blocks != nullptr)
+    if (! wanted ("sound"))
+    {
+    }
+    else if (blocks != nullptr)
     {
         const auto libDir = dir.getChildFile ("library_tmp");
         libDir.deleteRecursively();
@@ -1156,7 +1183,10 @@ void renderUiSnapshots (const juce::File& dir, const juce::String& part)
     //==========================================================================
     // Library: Documents/tini/{Amps,Pedals,Cabs,Other} is watched live, files can be added, renamed and deleted
     // from the list, and files dropped on the window are copied in and loaded.
-    if (auto* view = findFirst<MainView> (*editor))
+    if (! wanted ("library"))
+    {
+    }
+    else if (auto* view = findFirst<MainView> (*editor); view != nullptr)
     {
         auto& blocks3 = view->getBlocks();
         const auto testModels = juce::File (__FILE__).getParentDirectory().getChildFile ("models");
@@ -1818,7 +1848,9 @@ void renderUiSnapshots (const juce::File& dir, const juce::String& part)
                         dialog->getEditor ("model")->setText ("Fuzz Face", false);
                         dialog->getChips ("tone")->pick (3);   // hi gain
                         dialog->getOkButton().triggerClick();
-                        settleLoop (400);
+                        for (int tries = 0; tries < 40 && findFirst<FormDialog> (*editor) != nullptr; ++tries)
+                            settleLoop (50);   // the folder is watched in the background: a busy machine takes longer
+                        settleLoop (200);
 
                         const auto edited = NamMetadata::read (pedalsFolder.getChildFile ("Fuzz Face MkII.nam"));
                         report (findFirst<FormDialog> (*editor) == nullptr, "saving closes the dialog");
@@ -2163,7 +2195,10 @@ void renderUiSnapshots (const juce::File& dir, const juce::String& part)
 
     //==========================================================================
     // Tuner: the footer button opens it, the processor collects input only while it is open.
-    if (auto* view = findFirst<MainView> (*editor))
+    if (! wanted ("pages"))
+    {
+    }
+    else if (auto* view = findFirst<MainView> (*editor); view != nullptr)
     {
         auto& blocks2 = view->getBlocks();
         auto& footer = view->getFooter();
@@ -2265,7 +2300,10 @@ void renderUiSnapshots (const juce::File& dir, const juce::String& part)
 
     //==========================================================================
     // Settings page: opened by the gear, closed by the gear or a block.
-    if (auto* view = findFirst<MainView> (*editor))
+    if (! wanted ("pages"))
+    {
+    }
+    else if (auto* view = findFirst<MainView> (*editor); view != nullptr)
     {
         auto& blocks2 = view->getBlocks();
         report (! view->getMinimiseButton().isVisible() && ! view->getCloseButton().isVisible(),
@@ -2326,6 +2364,7 @@ void renderUiSnapshots (const juce::File& dir, const juce::String& part)
     editor.reset();
 
     // The standalone window: its hooks add the window buttons and the audio device selector.
+    if (wanted ("pages"))
     {
         int minimised = 0, toggled = 0, closed = 0;
         juce::AudioDeviceManager deviceManager;

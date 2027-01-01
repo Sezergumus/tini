@@ -32,10 +32,11 @@ namespace PedalCatalog
     constexpr int copiesOfType (int type) { return type == captureType ? namCopies : maxCopies; }
 
     /** Chain items: copy * count + type for the first maxCopies copies of every type, then the amp
-        (the item after them), then the extra copies of the NAM pedal. */
+        (the item after them), then the extra copies of the NAM pedal, then the cab. */
     constexpr int ampItem = count * maxCopies;
     constexpr int firstExtraItem = ampItem + 1;
-    constexpr int numItems = firstExtraItem + (namCopies - maxCopies);
+    constexpr int cabItem = firstExtraItem + (namCopies - maxCopies);
+    constexpr int numItems = cabItem + 1;
 
     /** The most pedals of any kind that fit in a chain order. */
     static_assert (numItems <= 64, "chain orders are checked with a 64 bit mask");
@@ -45,6 +46,8 @@ namespace PedalCatalog
     using ChainOrder = std::array<int, numItems>;
 
     inline bool isAmp (int item)          { return item == ampItem; }
+    inline bool isCab (int item)          { return item == cabItem; }
+    inline bool isPedal (int item)        { return ! isAmp (item) && ! isCab (item); }
     inline int  typeOf (int item)         { return item >= firstExtraItem ? captureType : item % count; }
     inline int  copyOf (int item)         { return item >= firstExtraItem ? maxCopies + (item - firstExtraItem) : item / count; }
     inline int  makeItem (int type, int copy)
@@ -137,7 +140,7 @@ namespace PedalCatalog
         return pedals;
     }
 
-    /** Where the chain starts out: the pre-amp pedals in catalog order, the amp, then the post-amp pedals. */
+    /** Where the chain starts out: the pre-amp pedals in catalog order, the amp, the cab, then the post-amp pedals. */
     inline ChainOrder defaultOrder()
     {
         ChainOrder order {};
@@ -148,6 +151,7 @@ namespace PedalCatalog
                 order[(size_t) n++] = i;
 
         order[(size_t) n++] = ampItem;
+        order[(size_t) n++] = cabItem;
 
         for (int i = 0; i < count; ++i)
             if (all()[(size_t) i].postAmp)
@@ -168,6 +172,7 @@ namespace PedalCatalog
     // Reading orders written by older versions
 
     /** Completes an order made of valid, distinct items: pedal types the old order did not know are added.
+        The cab was a part of the amp once, so an order without it gets it right behind the amp (same sound).
         Copy 0 of a new pre-amp pedal goes right before the amp (so it shows up there once the user adds
         it), everything else is parked at the end. */
     inline bool finishOrder (std::vector<int> items, ChainOrder& out)
@@ -177,6 +182,9 @@ namespace PedalCatalog
         for (int type = firstGenerationTypes; type < count; ++type)
             if (! has (type) && ! all()[(size_t) type].postAmp && has (ampItem))
                 items.insert (std::find (items.begin(), items.end(), ampItem), type);
+
+        if (! has (cabItem) && has (ampItem))
+            items.insert (std::find (items.begin(), items.end(), ampItem) + 1, cabItem);
 
         for (int item = 0; item < numItems; ++item)
             if (! has (item))
@@ -196,7 +204,8 @@ namespace PedalCatalog
     }
 
     /** Parses orderToString output. Returns false (and leaves `out` alone) if it is not a valid order.
-        Two older layouts are converted:
+        Three older layouts are converted:
+          - 34 entries (before the cab was a block of its own): the cab goes right behind the amp;
           - 25 entries (before the NAM pedal pool grew): the same item numbers, the new items are parked;
           - 22 entries (before the Capture pedal): 7 types x 3 copies + the amp, renumbered to the current
             layout (copy * count + type), and the new pedal is added. */
@@ -224,14 +233,14 @@ namespace PedalCatalog
 
         constexpr int secondGenerationItems = ampItem + 1;   // every type x maxCopies, then the amp
 
-        if ((int) values.size() == secondGenerationItems)
+        if ((int) values.size() == secondGenerationItems || (int) values.size() == cabItem)
         {
             std::vector<int> items;
             juce::uint64 seen = 0;
 
             for (int item : values)
             {
-                if (item < 0 || item > ampItem || (seen & ((juce::uint64) 1 << item)) != 0)
+                if (item < 0 || item >= (int) values.size() || (seen & ((juce::uint64) 1 << item)) != 0)
                     return false;
 
                 seen |= (juce::uint64) 1 << item;
@@ -286,7 +295,7 @@ namespace PedalCatalog
     }
 
     //==========================================================================
-    // Per-item helpers. `item` must be a pedal (not the amp).
+    // Per-item helpers. `item` must be a pedal (not the amp or the cab).
 
     inline const Pedal& pedalOf (int item) { return all()[(size_t) typeOf (item)]; }
 
