@@ -1309,6 +1309,29 @@ namespace
         check (temp.getChildFile ("Amps").isDirectory() && temp.getChildFile ("Pedals").isDirectory() && temp.getChildFile ("Other").isDirectory(),
                "all four library folders exist");
 
+        // metadata far into a big file, behind letters that take more than one byte
+        {
+            const auto file = temp.getChildFile ("late.nam");
+            const auto text = juce::String::fromUTF8 ("{\"note\": \"g\xc3\xbcm\xc3\xbc\xc5\x9f\", \"weights\": [")
+                            + juce::String::repeatedString ("0.123456789, ", 60000) + juce::String::fromUTF8 ("0], \"metadata\": {\"gear_make\": \"\xc3\x96zel\", \"gear_type\": \"amp\"}}");
+            file.replaceWithText (text, false, false, nullptr);
+
+            const double start = juce::Time::getMillisecondCounterHiRes();
+            auto info = NamMetadata::read (file);
+            const double ms = juce::Time::getMillisecondCounterHiRes() - start;
+            check (info.found && info.make == juce::String::fromUTF8 ("\xc3\x96zel"), "metadata at the end of a big file is found");
+            check (ms < 100.0, "...quickly (" + juce::String (ms, 1) + " ms)");
+
+            const auto nested = NamMetadata::parse ("{\"config\": {\"submodels\": [{\"model\": {\"metadata\": {\"gain\": 1}}}]}, \"metadata\": {\"gear_make\": \"Ibanez\"}}");
+            check (nested.make == "Ibanez", "the metadata of a model inside the file is not taken for the file's own");
+
+            info.model = "Twin";
+            check (NamMetadata::write (file, info).wasOk() && NamMetadata::read (file) == info
+                       && file.loadFileAsString().startsWith (text.upToFirstOccurrenceOf ("\"metadata\"", false, false)),
+                   "...and editing it leaves everything before it alone");
+            file.deleteFile();
+        }
+
         // the cache reads on a background thread
         {
             NamMetadata::Cache cache;
@@ -2059,6 +2082,24 @@ int main (int argc, char** argv)
         // the parts do not depend on each other: "graphs", "chain", "sound", "library" or "pages" runs one of them
         // ("rig" is the last four; each run needs its own folder)
         renderUiSnapshots (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]), argc >= 4 ? argv[3] : "");
+        return 0;
+    }
+
+    // lists what is read from every .nam file under a folder, and how long that takes (reads only)
+    if (argc >= 3 && juce::String (argv[1]) == "--metadata")
+    {
+        const auto files = juce::File (juce::String::fromUTF8 (argv[2])).findChildFiles (juce::File::findFiles, true, "*.nam");
+        const double start = juce::Time::getMillisecondCounterHiRes();
+        std::vector<NamMetadata::Info> infos;
+        for (const auto& file : files)
+            infos.push_back (NamMetadata::read (file));
+        std::fprintf (stderr, "%d files in %.0f ms\n", files.size(), juce::Time::getMillisecondCounterHiRes() - start);
+        for (int i = 0; i < files.size(); ++i)
+        {
+            const auto& info = infos[(size_t) i];
+            const juce::StringArray fields { files[i].getFullPathName(), info.found ? "1" : "0", info.name, info.gearType, info.make, info.model, info.toneType };
+            std::printf ("%s\n", fields.joinIntoString ("\t").toRawUTF8());
+        }
         return 0;
     }
 

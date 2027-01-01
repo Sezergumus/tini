@@ -1,6 +1,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include <string_view>
 
 //==============================================================================
 /** What a .nam file says about itself: the "metadata" object (gear type, make, model, tone type, name).
@@ -52,78 +53,89 @@ namespace NamMetadata
         bool operator!= (const Info& other) const { return ! (*this == other); }
     };
 
-    /** Where the first "metadata" object sits in `text`: [start, end) covers "{ ... }" (braces matched,
-        strings respected). False if there is none (or it is cut off). */
-    inline bool findMetadataRange (const juce::String& text, int& start, int& end)
+    /** Where the "metadata" object of the file sits in UTF-8 `data`: [start, end) covers "{ ... }". False if there is
+        none (or it is cut off). Only the one of the outermost object counts: newer captures hold several models, each
+        with a small "metadata" of its own. It works on bytes because indexing a juce::String counts from its start
+        every time, which took seconds for a library of a few hundred files. */
+    inline bool findMetadataBytes (const char* data, size_t size, size_t& start, size_t& end)
     {
-        int from = 0;
-
-        for (;;)
+        const std::string_view text (data, size);
+        auto skipSpace = [&] (size_t pos)
         {
-            const int key = text.indexOf (from, "\"metadata\"");
-            if (key < 0)
-                return false;
-
-            int pos = key + 10;
-            while (pos < text.length() && juce::CharacterFunctions::isWhitespace (text[pos]))
+            while (pos < size && (text[pos] == ' ' || (text[pos] >= '\t' && text[pos] <= '\r')))
                 ++pos;
+            return pos;
+        };
 
-            if (pos >= text.length() || text[pos] != ':')
+        int depth = 0;
+        bool inside = false;   // in the object that is looked for
+
+        for (size_t i = 0; i < size; ++i)
+        {
+            const char c = text[i];
+
+            if (c == '"')
             {
-                from = key + 10;
-                continue;
-            }
+                const size_t open = i;
+                for (++i; i < size && text[i] != '"'; ++i)
+                    if (text[i] == '\\')
+                        ++i;
 
-            ++pos;
-            while (pos < text.length() && juce::CharacterFunctions::isWhitespace (text[pos]))
-                ++pos;
-
-            if (pos >= text.length() || text[pos] != '{')
-            {
-                from = key + 10;
-                continue;
-            }
-
-            int depth = 0;
-            bool inString = false;
-
-            for (int i = pos; i < text.length(); ++i)
-            {
-                const auto c = text[i];
-
-                if (inString)
-                {
-                    if (c == '\\')      ++i;
-                    else if (c == '"')  inString = false;
+                if (inside || depth != 1 || i >= size || text.substr (open + 1, i - open - 1) != "metadata")
                     continue;
-                }
 
-                if (c == '"')       inString = true;
-                else if (c == '{')  ++depth;
-                else if (c == '}' && --depth == 0)
+                size_t pos = skipSpace (i + 1);
+                if (pos >= size || text[pos] != ':')
+                    continue;
+                pos = skipSpace (pos + 1);
+                if (pos >= size || text[pos] != '{')
+                    continue;
+
+                inside = true;
+                start = pos;
+                i = pos - 1;   // go on at the brace
+            }
+            else if (c == '{' || c == '[')
+            {
+                ++depth;
+            }
+            else if (c == '}' || c == ']')
+            {
+                if (--depth == 1 && inside)
                 {
-                    start = pos;
                     end = i + 1;
                     return true;
                 }
             }
-
-            return false;   // cut off
         }
+
+        return false;
     }
 
-    /** The text of the first "metadata" object in `text`; empty if none. */
+    /** The same for a String; `start` and `end` count characters. */
+    inline bool findMetadataRange (const juce::String& text, int& start, int& end)
+    {
+        const auto utf8 = text.toUTF8();
+        size_t from = 0, to = 0;
+        if (! findMetadataBytes (utf8.getAddress(), utf8.sizeInBytes() - 1, from, to))
+            return false;
+
+        start = (int) utf8.lengthUpTo (juce::CharPointer_UTF8 (utf8.getAddress() + from));
+        end = start + (int) juce::CharPointer_UTF8 (utf8.getAddress() + from).lengthUpTo (juce::CharPointer_UTF8 (utf8.getAddress() + to));
+        return true;
+    }
+
+    /** The text of the "metadata" object in `text`; empty if none. */
     inline juce::String findMetadataObject (const juce::String& text)
     {
         int start = 0, end = 0;
         return findMetadataRange (text, start, end) ? text.substring (start, end) : juce::String();
     }
 
-    /** Reads the metadata of already loaded file text. */
-    inline Info parse (const juce::String& fileText)
+    /** Reads the text of a "metadata" object ("{ ... }"); empty gives an Info that is not found. */
+    inline Info parseObject (const juce::String& object)
     {
         Info info;
-        const auto object = findMetadataObject (fileText);
         if (object.isEmpty())
             return info;
 
@@ -142,6 +154,9 @@ namespace NamMetadata
         return info;
     }
 
+    /** Reads the metadata of already loaded file text. */
+    inline Info parse (const juce::String& fileText) { return parseObject (findMetadataObject (fileText)); }
+
     /** Reads the metadata of a .nam file. The metadata normally sits at the start of the file: only the
         first 256 KB are read unless it is not there. Returns an Info with found == false for a file
         without metadata (or one that cannot be read). */
@@ -155,12 +170,20 @@ namespace NamMetadata
         juce::MemoryBlock block;
         stream.readIntoMemoryBlock (block, head);
 
-        auto info = parse (juce::String::createStringFromData (block.getData(), (int) block.getSize()));
+        auto fromBlock = [&block]
+        {
+            const auto* data = static_cast<const char*> (block.getData());
+            size_t start = 0, end = 0;
+            return findMetadataBytes (data, block.getSize(), start, end)
+                     ? parseObject (juce::String::createStringFromData (data + start, (int) (end - start))) : Info();
+        };
+
+        auto info = fromBlock();
 
         if (! info.found && stream.getTotalLength() > head)
         {
-            stream.setPosition (0);
-            info = parse (stream.readEntireStreamAsString());
+            stream.readIntoMemoryBlock (block);   // appends the rest
+            info = fromBlock();
         }
 
         return info;
