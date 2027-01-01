@@ -652,7 +652,17 @@ public:
         }
         if (PedalCatalog::typeOf (chainItem) == delayType)
             buildDelay();
-        if (gateView != nullptr || echoView != nullptr)
+        if (PedalCatalog::typeOf (chainItem) == compType)
+        {
+            compView = std::make_unique<CompView> (*processor.apvts.getParameter (PedalCatalog::knobId (chainItem, 0)), tint);
+            addAndMakeVisible (*compView);
+        }
+        if (PedalCatalog::typeOf (chainItem) == reverbType)
+        {
+            tailView = std::make_unique<TailView> (tint);
+            addAndMakeVisible (*tailView);
+        }
+        if (getGraph() != nullptr)
             for (auto* k : knobs)
                 k->setMaxDiameter (96);
 
@@ -703,6 +713,11 @@ public:
             refreshGate();
         if (echoView != nullptr)
             refreshDelay();
+        if (compView != nullptr)
+            refreshComp();
+        if (tailView != nullptr)
+            tailView->setState ({ knobValue (0) / 100.0f, knobValue (1) / 100.0f, knobValue (2) / 100.0f,
+                                  owner->getSampleRate() > 0.0 ? owner->getSampleRate() : 48000.0, bypass.getToggleState() });
         if (modelSlot == nullptr)
             return;
 
@@ -779,6 +794,17 @@ public:
 
     GateView* getGateView() { return gateView.get(); }
     EchoView* getEchoView() { return echoView.get(); }
+    CompView* getCompView() { return compView.get(); }
+    TailView* getTailView() { return tailView.get(); }
+
+    /** The graph of this kind of pedal, if it has one. */
+    juce::Component* getGraph()
+    {
+        for (juce::Component* graph : std::initializer_list<juce::Component*> { gateView.get(), echoView.get(), compView.get(), tailView.get() })
+            if (graph != nullptr)
+                return graph;
+        return nullptr;
+    }
     juce::TextButton& getTapButton() { return tapButton; }
     juce::TextButton* getNoteButton (int note) { return noteButtons[note]; }
     LabeledKnob* getKnob (int i) { return knobs[i]; }
@@ -834,10 +860,10 @@ public:
         g.drawText (category, chip, juce::Justification::centred, false);
         g.setFont (Theme::ui (13.0f));
 
-        if (gateView != nullptr && bypass.getToggleState())
+        if (bypass.getToggleState() && status.isNotEmpty())
         {
-            g.setColour (gateOpen ? Theme::light (tint) : Theme::textLo);
-            g.drawText (gateOpen ? "Open" : "Closed", juce::Rectangle<float> (chip.getRight() + 12.0f, chip.getY(), 80.0f, chip.getHeight()),
+            g.setColour (statusLit ? Theme::light (tint) : Theme::textLo);
+            g.drawText (status, juce::Rectangle<float> (chip.getRight() + 12.0f, chip.getY(), 140.0f, chip.getHeight()),
                         juce::Justification::centredLeft, false);
         }
 
@@ -876,7 +902,7 @@ public:
             tempoArea = header.removeFromRight (150);
         }
 
-        if (auto* graph = gateView != nullptr ? static_cast<juce::Component*> (gateView.get()) : echoView.get())
+        if (auto* graph = getGraph())
         {
             graph->setBounds (b.withTrimmedTop (4).withTrimmedBottom (96 + LabeledKnob::textHeight + 12));
             b.setTop (graph->getBottom() + 12);
@@ -909,7 +935,7 @@ public:
     }
 
 private:
-    static constexpr int headerHeight = 44, gateType = 0, delayType = 5;
+    static constexpr int headerHeight = 44, gateType = 0, compType = 1, delayType = 5, reverbType = 6;
 
     void refreshGate()
     {
@@ -917,11 +943,27 @@ private:
         const float in = levels.in.exchange (-1.0f), out = levels.out.exchange (-1.0f);
         gateView->push (in, out, bypass.getToggleState());
 
-        if (gateView->isOpen() != gateOpen)
-        {
-            gateOpen = gateView->isOpen();
-            repaint (getLocalBounds().removeFromTop (headerHeight));
-        }
+        setStatus (gateView->isOpen() ? "Open" : "Closed", gateView->isOpen());
+    }
+
+    void refreshComp()
+    {
+        auto& levels = owner->compLevels[(size_t) PedalCatalog::copyOf (item)];
+        const float in = levels.in.exchange (-1.0f), out = levels.out.exchange (-1.0f);
+        compView->push (in, out);
+
+        const float db = compView->getReduction();
+        setStatus ("Reduction " + juce::String (db, 1) + " dB", db >= 0.1f);
+    }
+
+    /** What the pedal is doing now, in words beside its name. */
+    void setStatus (const juce::String& text, bool lit)
+    {
+        if (text == status && lit == statusLit)
+            return;
+        status = text;
+        statusLit = lit;
+        repaint (getLocalBounds().removeFromTop (headerHeight));
     }
 
     void buildDelay()
@@ -964,8 +1006,7 @@ private:
         const float timeMs = owner->getDelayTimeMs (item);
         knobs[0]->showValue (timeMs);
 
-        auto value = [this] (int knob) { return owner->apvts.getRawParameterValue (PedalCatalog::knobId (item, knob))->load(); };
-        echoView->setState ({ timeMs, value (1) / 100.0f, value (2) / 100.0f, note > 0 ? 60000.0f / owner->getTempo() : 0.0f,
+        echoView->setState ({ timeMs, knobValue (1) / 100.0f, knobValue (2) / 100.0f, note > 0 ? 60000.0f / owner->getTempo() : 0.0f,
                               bypass.getToggleState() });
 
         const bool host = owner->isTempoFromHost();
@@ -983,6 +1024,7 @@ private:
         }
     }
 
+    float knobValue (int knob) const { return owner->apvts.getRawParameterValue (PedalCatalog::knobId (item, knob))->load(); }
     juce::String noteId() const { return PedalCatalog::suffixedId ("DELAY_NOTE", PedalCatalog::copyOf (item)); }
 
     void setValue (const juce::String& id, float value)
@@ -1003,9 +1045,12 @@ private:
 
     TiniAudioProcessor* owner = nullptr;
 
-    // noise gate only
+    // one graph at most, by the kind of pedal
     std::unique_ptr<GateView> gateView;
-    bool gateOpen = false;
+    std::unique_ptr<CompView> compView;
+    std::unique_ptr<TailView> tailView;
+    juce::String status;
+    bool statusLit = false;
 
     // delay only
     std::unique_ptr<EchoView> echoView;

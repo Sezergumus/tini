@@ -189,6 +189,48 @@ static void checkGraphsAndGuides (const juce::File& dir)
     wait (50);
     report (page->currentNote() == 0 && std::abs (p.getDelayTimeMs (delay) - 700.0f) < 1.0f, "turning the Time knob takes the delay off the tempo");
 
+    // compressor: what it takes away; reverb: how long it rings
+    constexpr int reverb = 6;
+    bar.addPedal (comp);
+    setParam (p, "COMP_ON", 1.0f);
+    setParam (p, "COMP_SUST", 60.0f);
+    for (int i = 0; i < 260; ++i)
+    {
+        juce::AudioBuffer<float> buf (2, 512);
+        for (int s = 0; s < 512; ++s)
+            for (int ch = 0; ch < 2; ++ch)
+                buf.setSample (ch, s, 0.5f * std::exp (-(float) (i % 60) * 0.07f) * std::sin ((float) s * 0.05f));
+        p.processBlock (buf, midi);
+        wait (10);
+    }
+    page = blocks.getPedalPage();
+    auto* compView = page != nullptr ? page->getCompView() : nullptr;
+    report (compView != nullptr && compView->getReduction() > 1.0f, "the compressor page shows how much it takes away");
+    shot ("new_comp.png");
+    if (compView != nullptr)
+    {
+        const auto source = juce::Desktop::getInstance().getMainMouseSource();
+        const auto now = juce::Time::getCurrentTime();
+        const juce::Point<float> to (100.0f, compView->yOf (-30.0f));
+        const juce::MouseEvent e (source, to, juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, compView, compView, now, to, now, 1, true);
+        compView->mouseDown (e);
+        compView->mouseUp (e);
+        wait (50);
+        report (std::abs (get ("COMP_SUST") - 75.0f) < 1.5f, "dragging the line to -30 dB sets Sustain to 75");
+    }
+    bar.addPedal (reverb);
+    wait (100);
+    page = blocks.getPedalPage();
+    auto* tail = page != nullptr ? page->getTailView() : nullptr;
+    report (tail != nullptr && tail->getHighs() < tail->getTail() && tail->getTail() > 1.0f && tail->getTail() < 1.5f, "the reverb page shows its tail, the highs shorter");
+    shot ("new_reverb.png");
+    setParam (p, "REVERB_SIZE", 100.0f);
+    setParam (p, "REVERB_MIX", 60.0f);
+    wait (100);
+    shot ("new_reverb_long.png");
+    bar.perform (reverb, BlockAction::remove);
+    bar.perform (comp, BlockAction::remove);
+
     // knobs: fine dragging, the menu, the mark of the preset's value
     {
         p.loadPreset (p.presets.indexOf ("Warm Crunch"));

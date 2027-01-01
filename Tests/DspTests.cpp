@@ -1,4 +1,5 @@
 // Minimal headless checks for the audio engine. Exit code 0 = all passed.
+#include "../Source/DSP/ReverbTail.h"
 #include "../Source/PluginProcessor.h"
 #include "../Source/LibraryPaths.h"
 #include "../Source/DropoutWatch.h"
@@ -1905,6 +1906,68 @@ void testGraphsAndTempo()
         setParam (p, "GATE_ON", 0.0f);
         const auto bypassed = levels (0.001f);
         check (bypassed.first == bypassed.second && bypassed.first > 0.0f, "a bypassed gate still shows its level");
+    }
+
+    // the compressor reports what it takes away, without its Level knob
+    {
+        Prepared prepared;
+        auto& p = prepared.proc;
+        setParam (p, "COMP_SUST", 50.0f);   // threshold -20 dB
+        setParam (p, "COMP_ATT", 1.0f);
+        setParam (p, "COMP_LVL", 12.0f);
+        auto reduction = [&] (float amplitude)
+        {
+            run (p, 120, sineInput (amplitude));
+            p.compLevels[0].in = p.compLevels[0].out = -1.0f;
+            run (p, 4, sineInput (amplitude));
+            return juce::Decibels::gainToDecibels (p.compLevels[0].in.load() / p.compLevels[0].out.load());
+        };
+        const float loud = reduction (0.5f), quiet = reduction (0.05f);   // 14 dB over at 4:1 takes about 10.5 dB
+        check (loud > 7.0f && loud < 11.5f, "the compressor reports its reduction (" + juce::String (loud, 1) + " dB)");
+        check (std::abs (quiet) < 0.1f, "...and nothing below the threshold");
+        setParam (p, "COMP_ON", 0.0f);
+        check (std::abs (reduction (0.5f)) < 0.01f, "...or while it is bypassed");
+    }
+
+    // the tail the Reverb page shows is the tail the reverb has
+    for (const auto& [size, damping, hz] : { std::tuple { 0.5f, 0.5f, 200.0f }, std::tuple { 0.5f, 0.5f, 5000.0f }, std::tuple { 0.9f, 0.2f, 5000.0f }, std::tuple { 0.1f, 1.0f, 200.0f } })
+    {
+        constexpr double rate = 48000.0;
+        juce::Reverb reverb;
+        reverb.setSampleRate (rate);
+        juce::Reverb::Parameters params;
+        params.roomSize = size; params.damping = damping; params.wetLevel = 1.0f; params.dryLevel = 0.0f;
+        reverb.setParameters (params);
+        reverb.reset();
+
+        // a burst of a band around the frequency, then silence
+        const float expected = ReverbTail::seconds (size, damping, hz, rate);
+        const int burst = 24000, n = burst + (int) (rate * expected);
+        std::vector<float> left ((size_t) n), right;
+        juce::Random random (3);
+        for (int i = 0; i < burst; ++i)
+            left[(size_t) i] = random.nextFloat() - 0.5f;
+        right = left;
+        reverb.processStereo (left.data(), right.data(), n);
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            juce::IIRFilter band;
+            band.setCoefficients (juce::IIRCoefficients::makeBandPass (rate, hz, 2.0));
+            band.processSamples (left.data(), n);
+        }
+
+        // level in two windows after the burst, far apart
+        auto level = [&] (float at)
+        {
+            double sum = 0.0;
+            const int from = burst + (int) (at * expected * (float) rate), len = (int) (0.1f * expected * (float) rate);
+            for (int i = from; i < from + len; ++i)
+                sum += (double) left[(size_t) i] * left[(size_t) i];
+            return 10.0 * std::log10 (sum / len + 1.0e-20);
+        };
+        const float measured = (float) (60.0 * 0.5 * expected / (level (0.1f) - level (0.6f)));
+        check (std::abs (measured / expected - 1.0f) < 0.25f, "reverb tail at " + juce::String (hz, 0) + " Hz: shown " + juce::String (expected, 2)
+                                                                  + " s, measured " + juce::String (measured, 2) + " s");
     }
 
     // tempo: the host's wins over the tapped one

@@ -100,6 +100,7 @@ target_sources(Tini PRIVATE
     Source/DSP/DefaultCab.h
     Source/DSP/CabResponse.h
     Source/DSP/SampleFifo.h
+    Source/DSP/ReverbTail.h
     Source/DSP/NamEngine.h
     Source/LibraryPaths.h
     Source/NamMetadata.h

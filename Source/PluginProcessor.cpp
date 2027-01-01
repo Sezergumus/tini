@@ -270,17 +270,21 @@ void TiniAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
             continue;
         }
 
-        // a gate shows its level even while it is bypassed
-        const bool measured = PedalCatalog::typeOf(item) == 0 && pedalParams[(size_t) item].added->load() > 0.5f;
-        auto& levels = gateLevels[(size_t) (measured ? PedalCatalog::copyOf(item) : 0)];
-        if (measured)
-            storePeakMax(levels.in, buffer.getMagnitude(0, buffer.getNumSamples()));
+        // a gate and a compressor show their level even while they are bypassed
+        const int type = PedalCatalog::typeOf(item);
+        PedalLevels* levels = nullptr;
+        if (type <= 1 && pedalParams[(size_t) item].added->load() > 0.5f)
+            levels = &(type == 0 ? gateLevels : compLevels)[(size_t) PedalCatalog::copyOf(item)];
+        if (levels != nullptr)
+            storePeakMax(levels->in, buffer.getMagnitude(0, buffer.getNumSamples()));
 
-        if (isPedalActive(item))
+        const bool active = isPedalActive(item);
+        if (active)
             processPedal(item, buffer, context);
 
-        if (measured)
-            storePeakMax(levels.out, buffer.getMagnitude(0, buffer.getNumSamples()));
+        // (an active compressor has stored its out already, before its Level knob)
+        if (levels != nullptr && ! (type == 1 && active))
+            storePeakMax(levels->out, buffer.getMagnitude(0, buffer.getNumSamples()));
     }
 
 	auto currentMaster = apvts.getRawParameterValue("MASTER")->load();
@@ -355,7 +359,7 @@ void TiniAudioProcessor::processPedal (int item, juce::AudioBuffer<float>& buffe
         for (int ch = 0; ch < numCh; ++ch)
             compressorDry.copyFrom(ch, 0, buffer, ch, 0, numSamples);
 
-        compressor[c].setThreshold(juce::jmap(sustain, 0.0f, 100.0f, 0.0f, -40.0f));
+        compressor[c].setThreshold(compThresholdDb(sustain));
         compressor[c].setAttack(attack);
         compressor[c].process(context);
 
@@ -363,6 +367,7 @@ void TiniAudioProcessor::processPedal (int item, juce::AudioBuffer<float>& buffe
         buffer.applyGain(blend);
         for (int ch = 0; ch < numCh; ++ch)
             buffer.addFrom(ch, 0, compressorDry, ch, 0, numSamples, 1.0f - blend);
+        storePeakMax(compLevels[c].out, buffer.getMagnitude(0, numSamples));
         buffer.applyGain(makeup);
         break;
     }

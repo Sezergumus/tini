@@ -2,6 +2,7 @@
 
 #include "../PluginProcessor.h"
 #include "../DSP/CabResponse.h"
+#include "../DSP/ReverbTail.h"
 #include "Theme.h"
 
 //==============================================================================
@@ -37,6 +38,64 @@ inline void drawGraphHandle (juce::Graphics& g, juce::Point<float> centre, bool 
     g.fillPath (dot);
 }
 
+/** The name and value at a line, on a dark pill above it (below it near the top). */
+inline void drawLineLabel (juce::Graphics& g, const juce::String& text, float x, float lineY)
+{
+    const auto font = Theme::ui (12.0f, true);
+    auto label = juce::Rectangle<float> (font.getStringWidthFloat (text) + 18.0f, 22.0f).withX (x);
+    label.setY (lineY < 34.0f ? lineY + 7.0f : lineY - 29.0f);
+    g.setColour (juce::Colours::black.withAlpha (0.8f));
+    g.fillRoundedRectangle (label, 11.0f);
+    g.setColour (Theme::textHi);
+    g.setFont (font);
+    g.drawText (text, label, juce::Justification::centred, false);
+}
+
+/** What went into and came out of a pedal, in dB, as columns that scroll by (20 a second). */
+class LevelHistory
+{
+public:
+    static constexpr float floorDb = -80.0f, columnStep = 5.0f;
+    struct Column { float in = floorDb, out = floorDb; };
+
+    /** Once per UI frame: the newest peaks (linear), negative if no audio came. True when a new column is there. */
+    bool push (float in, float out)
+    {
+        pendingIn = juce::jmax (pendingIn, in);
+        pendingOut = juce::jmax (pendingOut, out);
+
+        if (++frames < framesPerColumn)
+            return false;
+        frames = 0;
+
+        // with a large buffer a column can pass without a new block: the last level still stands
+        silentColumns = pendingIn < 0.0f ? silentColumns + 1 : 0;
+        if (pendingIn >= 0.0f || silentColumns > 4)
+            latest = { juce::Decibels::gainToDecibels (pendingIn, floorDb), juce::Decibels::gainToDecibels (pendingOut, floorDb) };
+        pendingIn = pendingOut = -1.0f;
+
+        columns[(size_t) next] = latest;
+        next = (next + 1) % (int) columns.size();
+        return true;
+    }
+
+    const Column& getLatest() const { return latest; }
+
+    /** `age` 0 is the newest. */
+    const Column& at (int age) const { return columns[(size_t) ((next - 1 - age + 2 * (int) columns.size()) % (int) columns.size())]; }
+
+    /** How many columns a graph of this width shows. */
+    int visible (float width) const { return juce::jmin ((int) columns.size(), (int) std::ceil (width / columnStep)); }
+
+private:
+    static constexpr int framesPerColumn = 3;
+
+    std::array<Column, 400> columns;
+    Column latest;
+    int next = 0, frames = 0, silentColumns = 0;
+    float pendingIn = -1.0f, pendingOut = -1.0f;
+};
+
 //==============================================================================
 /** The level at a noise gate as it scrolls by, with the threshold as a line to drag. Each column is the level
     that reaches the gate; the part the gate lets through is in the pedal's colour, the rest is grey. */
@@ -56,26 +115,12 @@ public:
     void push (float in, float out, bool gateIsOn)
     {
         active = gateIsOn;
-        pendingIn = juce::jmax (pendingIn, in);
-        pendingOut = juce::jmax (pendingOut, out);
-
-        if (++frames < framesPerColumn)
-            return;
-        frames = 0;
-
-        // with a large buffer a column can pass without a new block: the last level still stands
-        silentColumns = pendingIn < 0.0f ? silentColumns + 1 : 0;
-        if (pendingIn >= 0.0f || silentColumns > 4)
-            latest = { juce::Decibels::gainToDecibels (pendingIn, floorDb), juce::Decibels::gainToDecibels (pendingOut, floorDb) };
-        pendingIn = pendingOut = -1.0f;
-
-        columns[(size_t) next] = latest;
-        next = (next + 1) % (int) columns.size();
-        repaint();
+        if (history.push (in, out))
+            repaint();
     }
 
     /** True while the signal comes through (within 6 dB of what goes in). */
-    bool isOpen() const { return latest.in > floorDb + 1.0f && latest.out > latest.in - 6.0f; }
+    bool isOpen() const { return history.getLatest().in > floorDb + 1.0f && history.getLatest().out > history.getLatest().in - 6.0f; }
 
     float getThreshold() const { return threshold; }
     float yOf (float db) const { return (float) getHeight() * (1.0f - (db - floorDb) / -floorDb); }
@@ -91,10 +136,9 @@ public:
             clip.addRoundedRectangle (r, 12.0f);
             g.reduceClipRegion (clip);
 
-            const int n = juce::jmin ((int) columns.size(), (int) std::ceil (r.getWidth() / columnStep));
-            for (int i = 0; i < n; ++i)
+            for (int i = 0; i < history.visible (r.getWidth()); ++i)
             {
-                const auto& c = columns[(size_t) ((next - 1 - i + 2 * (int) columns.size()) % (int) columns.size())];
+                const auto& c = history.at (i);
                 const float x = r.getRight() - columnStep * (float) (i + 1);
                 const float inY = yOf (c.in), outY = yOf (juce::jmin (c.in, c.out));
                 g.setColour (Theme::disabled.withAlpha (0.75f));
@@ -109,15 +153,7 @@ public:
         g.fillRect (r.getX(), y - 1.0f, r.getWidth(), 2.0f);
         drawGraphHandle (g, { r.getRight() - 22.0f, y }, isMouseOverOrDragging());
 
-        const auto text = "Threshold " + juce::String (juce::roundToInt (threshold)) + " dB";
-        const auto font = Theme::ui (12.0f, true);
-        auto label = juce::Rectangle<float> (font.getStringWidthFloat (text) + 18.0f, 22.0f).withX (r.getX() + 12.0f);
-        label.setY (y < 34.0f ? y + 7.0f : y - 29.0f);
-        g.setColour (juce::Colours::black.withAlpha (0.8f));
-        g.fillRoundedRectangle (label, 11.0f);
-        g.setColour (Theme::textHi);
-        g.setFont (font);
-        g.drawText (text, label, juce::Justification::centred, false);
+        drawLineLabel (g, "Threshold " + juce::String (juce::roundToInt (threshold)) + " dB", r.getX() + 12.0f, y);
     }
 
     void mouseEnter (const juce::MouseEvent&) override { repaint(); }
@@ -136,20 +172,199 @@ public:
     }
 
 private:
-    static constexpr float floorDb = -80.0f, columnStep = 5.0f;
-    static constexpr int framesPerColumn = 3;   // 20 columns a second
-
-    struct Column { float in = floorDb, out = floorDb; };
+    static constexpr float floorDb = LevelHistory::floorDb, columnStep = LevelHistory::columnStep;
 
     juce::Colour tint;
     juce::RangedAudioParameter& parameter;
     float threshold = -55.0f;
-    std::array<Column, 240> columns;
-    Column latest;
-    int next = 0, frames = 0, silentColumns = 0;
-    float pendingIn = -1.0f, pendingOut = -1.0f;
+    LevelHistory history;
     bool active = true;
     juce::ParameterAttachment attachment;
+};
+
+//==============================================================================
+/** A compressor at work: the level that reaches it in grey, and from the top down how much it takes away. The line is
+    its threshold (the Sustain knob) and can be dragged. */
+class CompView : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    CompView (juce::RangedAudioParameter& sustainParam, juce::Colour colour)
+        : tint (colour), parameter (sustainParam),
+          attachment (sustainParam, [this] (float v) { threshold = TiniAudioProcessor::compThresholdDb (v); repaint(); })
+    {
+        attachment.sendInitialUpdate();
+        setTooltip ("What is louder than the line gets turned down. Drag it lower for more sustain");
+        setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+    }
+
+    /** Once per UI frame: the newest peaks (linear) before and after, negative if no audio came. */
+    void push (float in, float out)
+    {
+        if (! history.push (in, out))
+            return;
+        // the number holds the strongest moment of the last half second, so it can be read
+        reduction = 0.0f;
+        for (int i = 0; i < 10; ++i)
+            reduction = juce::jmax (reduction, reductionOf (history.at (i)));
+        repaint();
+    }
+
+    /** dB taken away, 0 or more: the strongest of the last half second. */
+    float getReduction() const { return reduction; }
+    float getThreshold() const { return threshold; }
+    float yOf (float db) const { return (float) getHeight() * juce::jlimit (0.0f, 1.0f, db / floorDb); }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto r = getLocalBounds().toFloat();
+        drawGraphField (g, r);
+
+        {
+            juce::Graphics::ScopedSaveState state (g);
+            juce::Path clip;
+            clip.addRoundedRectangle (r, 12.0f);
+            g.reduceClipRegion (clip);
+
+            for (int i = 0; i < history.visible (r.getWidth()); ++i)
+            {
+                const auto& c = history.at (i);
+                const float x = r.getRight() - columnStep * (float) (i + 1);
+                g.setColour (Theme::disabled.withAlpha (0.75f));
+                g.fillRect (x, yOf (c.in), columnStep - 1.5f, r.getBottom() - yOf (c.in));
+                g.setColour (tint);
+                g.fillRect (x, r.getY(), columnStep - 1.5f, r.getHeight() * juce::jmin (1.0f, reductionOf (c) / fullReduction));
+            }
+        }
+
+        const float y = yOf (threshold);
+        g.setColour (juce::Colours::white);
+        g.fillRect (r.getX(), juce::jmax (0.0f, y - 1.0f), r.getWidth(), 2.0f);
+        drawGraphHandle (g, { r.getRight() - 22.0f, juce::jmax (11.0f, y) }, isMouseOverOrDragging());
+        drawLineLabel (g, "Threshold " + juce::String (juce::roundToInt (threshold)) + " dB", r.getX() + 12.0f, y);
+    }
+
+    void mouseEnter (const juce::MouseEvent&) override { repaint(); }
+    void mouseExit (const juce::MouseEvent&) override  { repaint(); }
+    void mouseDown (const juce::MouseEvent& e) override { attachment.beginGesture(); mouseDrag (e); }
+    void mouseUp (const juce::MouseEvent&) override    { attachment.endGesture(); }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        const float db = floorDb * e.position.y / (float) juce::jmax (1, getHeight());
+        attachment.setValueAsPartOfGesture (juce::jlimit (0.0f, 100.0f, db / TiniAudioProcessor::compThresholdDb (1.0f)));
+    }
+    void mouseDoubleClick (const juce::MouseEvent&) override
+    {
+        attachment.setValueAsCompleteGesture (parameter.convertFrom0to1 (parameter.getDefaultValue()));
+    }
+
+private:
+    // guitar sits well above the noise here, so the field is less deep than the gate's
+    static constexpr float floorDb = -60.0f, columnStep = LevelHistory::columnStep, fullReduction = 36.0f;
+
+    static float reductionOf (const LevelHistory::Column& c) { return c.in > floorDb ? juce::jmax (0.0f, c.in - c.out) : 0.0f; }
+
+    juce::Colour tint;
+    juce::RangedAudioParameter& parameter;
+    float threshold = -20.0f, reduction = 0.0f;
+    LevelHistory history;
+    juce::ParameterAttachment attachment;
+};
+
+//==============================================================================
+/** The tail of a reverb after one note: how long it rings, and how much sooner the highs are gone. */
+class TailView : public juce::Component
+{
+public:
+    explicit TailView (juce::Colour colour) : tint (colour) { setInterceptsMouseClicks (false, false); }
+
+    struct State
+    {
+        float size = 0.5f, damping = 0.5f, mix = 0.25f;
+        double sampleRate = 48000.0;
+        bool active = true;
+        bool operator== (const State& o) const
+        {
+            return size == o.size && damping == o.damping && mix == o.mix && sampleRate == o.sampleRate && active == o.active;
+        }
+    };
+
+    void setState (const State& s)
+    {
+        if (s == state)
+            return;
+        state = s;
+        repaint();
+    }
+
+    float getTail() const  { return ReverbTail::seconds (state.size, state.damping, 200.0f, state.sampleRate); }
+    float getHighs() const { return ReverbTail::seconds (state.size, state.damping, 5000.0f, state.sampleRate); }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto r = getLocalBounds().toFloat();
+        drawGraphField (g, r);
+
+        const float tail = getTail(), highs = getHighs();
+        const float span = juce::jmax (2.4f, tail * 0.75f);
+        const float left = r.getX() + 24.0f, width = r.getWidth() - 48.0f;
+        const float base = r.getBottom() - 28.0f, tall = base - r.getY() - 16.0f;
+        auto xOf = [&] (float s) { return left + width * s / span; };
+
+        const float grid = span > 5.0f ? 1.0f : 0.5f;
+        g.setFont (Theme::ui (12.0f));
+        for (int i = 0; (float) i * grid <= span; ++i)
+        {
+            const float x = xOf ((float) i * grid);
+            g.setColour (juce::Colours::white.withAlpha (0.12f));
+            g.fillRect (x - 0.5f, r.getY() + 12.0f, 1.0f, base - r.getY() - 12.0f);
+            if (x + 20.0f < r.getRight())
+            {
+                g.setColour (Theme::textLo);
+                g.drawText (juce::String ((float) i * grid, 1) + " s", juce::Rectangle<float> (x - 20.0f, base + 7.0f, 40.0f, 14.0f),
+                            juce::Justification::centred, false);
+            }
+        }
+
+        // heights as in the delay's graph: closer to how loud it sounds than the plain level
+        auto decay = [&] (float seconds)
+        {
+            juce::Path p;
+            p.startNewSubPath (left, base);
+            constexpr int steps = 120;
+            for (int i = 0; i <= steps; ++i)
+            {
+                const float s = span * (float) i / (float) steps;
+                p.lineTo (xOf (s), base - tall * std::sqrt (state.mix * std::pow (10.0f, -3.0f * s / seconds)));
+            }
+            p.lineTo (xOf (span), base);
+            p.closeSubPath();
+            return p;
+        };
+        const auto colour = state.active ? tint : Theme::disabled;
+        g.setColour (colour.withAlpha (0.35f));
+        g.fillPath (decay (tail));
+        g.setColour (colour);
+        g.fillPath (decay (highs));
+
+        g.setColour (Theme::textHi);
+        g.fillRoundedRectangle (left - 4.0f, base - tall, 8.0f, tall, 4.0f);
+
+        auto legend = [&] (const juce::String& text, juce::Colour c, float y)
+        {
+            const auto line = juce::Rectangle<float> (r.getRight() - 112.0f, y, 100.0f, 18.0f);
+            g.setColour (c);
+            g.fillEllipse (line.getX(), line.getCentreY() - 4.0f, 8.0f, 8.0f);
+            g.setColour (Theme::textHi);
+            g.setFont (Theme::ui (12.0f, true));
+            g.drawText (text, line.withTrimmedLeft (15.0f), juce::Justification::centredLeft, false);
+        };
+        legend ("Tail " + juce::String (tail, 1) + " s", colour.withAlpha (0.35f), r.getY() + 12.0f);
+        legend ("Highs " + juce::String (highs, 1) + " s", colour, r.getY() + 32.0f);
+    }
+
+private:
+    juce::Colour tint;
+    State state;
 };
 
 //==============================================================================

@@ -105,7 +105,7 @@ namespace PedalCatalog
         static const std::vector<Pedal> pedals =
         {
             { "NOISE GATE", "TIGHT GATE",     0xffb28cff, "GATE_ON",   "GATE_ADDED",   false,
-              { { "THRESH",  "GATE_THRESH", 0, " dB" }, { "RELEASE", "GATE_REL", 0, " ms" } }, "DYNAMICS" },
+              { { "THRESHOLD", "GATE_THRESH", 0, " dB" }, { "RELEASE", "GATE_REL", 0, " ms" } }, "DYNAMICS" },
 
             { "COMPRESSOR", "STUDIO FET",     0xff3dd3ee, "COMP_ON",   "COMP_ADDED",   false,
               { { "SUSTAIN", "COMP_SUST", 0, "" },      { "ATTACK",  "COMP_ATT",  0, " ms" },

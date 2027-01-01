@@ -61,10 +61,14 @@ public:
     std::atomic<float> inputPeak{ 0.0f };
     std::atomic<float> outputPeak{ 0.0f };
 
-    /** Block peaks (linear) going into and out of a noise gate, measured where the gate sits in the chain. The
-        UI reads them with exchange(-1); -1 means no block came since. A bypassed gate reports in = out. */
-    struct GateLevels { std::atomic<float> in { -1.0f }, out { -1.0f }; };
-    std::array<GateLevels, PedalCatalog::maxCopies> gateLevels;
+    /** Block peaks (linear) going into and out of a noise gate or a compressor, measured where it sits in the chain.
+        The UI reads them with exchange(-1); -1 means no block came since. A bypassed pedal reports in = out. The
+        Level knob of the compressor is not part of its out, so the difference is what it takes away. */
+    struct PedalLevels { std::atomic<float> in { -1.0f }, out { -1.0f }; };
+    std::array<PedalLevels, PedalCatalog::maxCopies> gateLevels, compLevels;
+
+    /** The Sustain knob of the compressor (0..100) is its threshold: 0 to -40 dB. */
+    static constexpr float compThresholdDb(float sustain) { return -0.4f * sustain; }
 
     //==============================================================================
     // Tempo for the delay: the host's if it has one, otherwise the TEMPO parameter (set by tapping).
