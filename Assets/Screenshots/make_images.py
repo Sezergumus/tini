@@ -17,6 +17,18 @@ for name, picture in pictures.items():
         picture.save(shots / f"{name}.png", optimize=True)
 pictures["amp"].save(root / "site/screenshots/main.png", optimize=True)
 
+# the website's feature pictures: the part of a page that the text is about
+crops = {
+    "chain": ("rig", (24, 138, 2216, 390)),
+    "library": ("library", (50, 114, 1500, 1000)),
+    "presets": ("presets", (769, 111, 1472, 1085)),
+    "graphs": ("two", (50, 442, 2190, 1262)),
+    "pedals": ("picker", (50, 442, 1118, 1000)),
+    "tuner": ("tuner", (440, 556, 1800, 1076)),
+}
+for name, (page, box) in crops.items():
+    pictures[page].crop(box).save(root / f"site/screenshots/{name}.webp", quality=90, method=6)
+
 # the tour: every page for a moment, with a short cross-fade
 tour = [pictures[n].resize((1120, 700), Image.LANCZOS) for n in ["rig", "pedal", "two", "search", "picker", "library", "tuner", "presets"]]
 frames, durations = [], []
