@@ -2,6 +2,7 @@
 
 #include "Theme.h"
 #include "Icons.h"
+#include "../Updates.h"
 
 //==============================================================================
 /** A page tab in the header ("Rig", "Library"): flat text, the open page is bright with a line under it.
@@ -75,6 +76,53 @@ public:
         Icons::draw (g, Icons::gear(), juce::Rectangle<float> (20.0f, 20.0f).withCentre (r.getCentre()),
                      getToggleState() ? Theme::accent : highlighted ? Theme::textHi : Theme::textMid, 1.6f);
     }
+};
+
+//==============================================================================
+/** The small pill in the header when there is a newer release. It also shows how far the update is. */
+class UpdateButton : public juce::Button
+{
+public:
+    static constexpr int width = 68, height = 26;
+
+    UpdateButton() : juce::Button ("update") { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+
+    void setStatus (const Updates::Status& status)
+    {
+        using State = Updates::State;
+        setVisible (status.state != State::none);
+
+        const auto text = status.state == State::downloading ? juce::String (status.percent) + " %"
+                        : status.state == State::installing  ? juce::String ("Installing")
+                        : status.state == State::installed   ? juce::String ("Restart")
+                                                             : juce::String ("Update");
+        const bool click = status.state == State::available || status.state == State::failed;
+        if (text == getButtonText() && click == clickable)
+            return;
+
+        clickable = click;
+        setButtonText (text);
+        setMouseCursor (click ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+        setTooltip (click ? "Version " + status.version + " is ready to install"
+                    : status.state == State::installed ? juce::String ("The new version loads when you restart your DAW") : juce::String());
+        repaint();
+    }
+
+    bool isClickable() const { return clickable; }
+
+    void paintButton (juce::Graphics& g, bool highlighted, bool down) override
+    {
+        const auto r = getLocalBounds().toFloat();
+        const bool hot = clickable && highlighted;
+        g.setColour (clickable ? Theme::accent.withAlpha (down ? 0.36f : hot ? 0.30f : 0.20f) : juce::Colours::white.withAlpha (0.08f));
+        g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+        g.setColour (clickable ? Theme::light (Theme::accent) : Theme::textMid);
+        g.setFont (getButtonText().endsWithChar ('%') ? Theme::mono (12.0f, true) : Theme::ui (12.0f, true));
+        g.drawText (getButtonText(), getLocalBounds(), juce::Justification::centred, false);
+    }
+
+private:
+    bool clickable = false;
 };
 
 //==============================================================================

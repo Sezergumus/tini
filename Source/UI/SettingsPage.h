@@ -14,7 +14,7 @@
 class SettingsPage : public juce::Component, private juce::Timer
 {
 public:
-    explicit SettingsPage (TiniAudioProcessor& p) : processor (p), startMutedSwitch (Theme::green)
+    explicit SettingsPage (TiniAudioProcessor& p) : processor (p), startMutedSwitch (Theme::green), updatesSwitch (Theme::green)
     {
         // Audio: the standalone owns the device; inside a DAW the host does.
         if (auto* manager = StandaloneHooks::controller().deviceManager ? StandaloneHooks::controller().deviceManager() : nullptr)
@@ -42,6 +42,11 @@ public:
         referenceSlider.onValueChange = [this] { processor.setTunerReferenceHz ((float) referenceSlider.getValue()); };
         addAndMakeVisible (referenceSlider);
 
+        updatesSwitch.setToggleState (processor.updates->isAutomatic(), juce::dontSendNotification);
+        updatesSwitch.setTooltip ("Ask GitHub once a day if there is a newer version");
+        updatesSwitch.onClick = [this] { processor.updates->setAutomatic (updatesSwitch.getToggleState()); repaint(); };
+        addAndMakeVisible (updatesSwitch);
+
         // the page covers the chain strip, so it brings its own way back
         doneButton.setButtonText ("Done");
         doneButton.getProperties().set ("primary", true);
@@ -65,6 +70,7 @@ public:
 
     bool hasAudioSelector() const { return audioPanel != nullptr; }
     ToggleSwitch& getStartMutedSwitch() { return startMutedSwitch; }
+    ToggleSwitch& getUpdatesSwitch() { return updatesSwitch; }
     juce::Slider& getReferenceSlider() { return referenceSlider; }
 
     void paint (juce::Graphics& g) override
@@ -110,7 +116,8 @@ public:
         heading ("About", aboutHeading);
         g.setColour (Theme::textLo);
         g.setFont (Theme::ui (12.0f));
-        g.drawText (juce::String (juce::CharPointer_UTF8 ("t\xc4\xb1n\xc4\xb1")) + " " + JucePlugin_VersionString, aboutLines[0],
+        g.drawText ("Check for updates", updatesLabel, juce::Justification::centredRight, false);
+        g.drawText (juce::String (juce::CharPointer_UTF8 ("t\xc4\xb1n\xc4\xb1")) + " " + JucePlugin_VersionString + updateNote, aboutLines[0],
                     juce::Justification::centredLeft, false);
         g.drawText ("Typeface: Inter (SIL Open Font License 1.1)", aboutLines[1], juce::Justification::centredLeft, false);
         g.drawText ("Neural Amp Modeler core (MIT License)", aboutLines[2], juce::Justification::centredLeft, false);
@@ -181,6 +188,9 @@ public:
         right.removeFromTop (14);
 
         aboutHeading = right.removeFromTop (24);
+        updatesLabel = aboutHeading;
+        updatesSwitch.setBounds (updatesLabel.removeFromRight (44));
+        updatesLabel.removeFromRight (8);
         right.removeFromTop (6);
         for (auto& line : aboutLines)
             line = right.removeFromTop (18);
@@ -209,16 +219,25 @@ private:
             audioInfo = text;
             repaint();
         }
+
+        const auto status = processor.updates->getStatus();
+        const auto note = status.state == Updates::State::available ? ": version " + status.version + " is available"
+                        : status.checked && status.state == Updates::State::none ? juce::String (": up to date") : juce::String();
+        if (note != updateNote)
+        {
+            updateNote = note;
+            repaint();
+        }
     }
 
     TiniAudioProcessor& processor;
-    juce::String audioInfo;
+    juce::String audioInfo, updateNote;
     std::unique_ptr<AudioPanel> audioPanel;
-    ToggleSwitch startMutedSwitch;
+    ToggleSwitch startMutedSwitch, updatesSwitch;
     juce::Slider referenceSlider;
     juce::TextButton doneButton, setupButton;
 
-    juce::Rectangle<int> titleArea, audioHeading, audioInfoArea, audioNote, tunerHeading, referenceLabel, aboutHeading, shortcutsHeading, shortcutsArea,
+    juce::Rectangle<int> titleArea, audioHeading, audioInfoArea, audioNote, tunerHeading, referenceLabel, aboutHeading, updatesLabel, shortcutsHeading, shortcutsArea,
                          startupHeading, startMutedLabel, startMutedHint;
     std::array<juce::Rectangle<int>, 5> aboutLines;
     int dividerX = 0;

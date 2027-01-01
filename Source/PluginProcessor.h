@@ -11,6 +11,7 @@
 #include "PresetManager.h"
 #include "SetupHistory.h"
 #include "SavedValues.h"
+#include "Updates.h"
 
 //==============================================================================
 /**
@@ -56,6 +57,9 @@ public:
     void setStateInformation (const void* data, int sizeInBytes) override;
 
     juce::AudioProcessorValueTreeState apvts;
+
+    /** Newer releases; one for all instances in the process. */
+    juce::SharedResourcePointer<Updates> updates;
 
     // Block peaks (linear gain) for the UI meters. The UI reads them with exchange(0).
     std::atomic<float> inputPeak{ 0.0f };

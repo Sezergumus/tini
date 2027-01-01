@@ -72,6 +72,9 @@ public:
         searchButton.onClick = [this] { togglePalette(); };
         addAndMakeVisible (searchButton);
 
+        updateButton.onClick = [this] { askToUpdate(); };
+        addChildComponent (updateButton);
+
         slotA.onClick = [this] { if (slotA.getToggleState()) processor.history.switchTo (0); };
         slotB.onClick = [this] { if (slotB.getToggleState()) processor.history.switchTo (1); };
         for (auto* b : { &slotA, &slotB })
@@ -190,6 +193,8 @@ public:
             redoButton.setBounds (tabs.removeFromLeft (IconButton::size).withSizeKeepingCentre (IconButton::size, IconButton::size));
             tabs.removeFromLeft (12);
             searchButton.setBounds (tabs.removeFromLeft (IconButton::size).withSizeKeepingCentre (IconButton::size, IconButton::size));
+            tabs.removeFromLeft (6);
+            updateButton.setBounds (tabs.removeFromLeft (UpdateButton::width).withSizeKeepingCentre (UpdateButton::width, UpdateButton::height));
         }
 
         // A / B right of the place of the Save button
@@ -437,6 +442,25 @@ public:
         palette->getSearchBox().grabKeyboardFocus();
     }
 
+    /** Says what the update will do and starts it. */
+    void askToUpdate()
+    {
+        const auto status = processor.updates->getStatus();
+        if (! updateButton.isClickable())
+            return;
+
+        juce::String message = standalone ? "The app closes, installs the update and opens again. Your sound is kept. Windows asks for your permission."
+                                          : "Your DAW stays open. The new version loads the next time you start it. Windows asks for your permission.";
+        if (status.error.isNotEmpty())
+            message = status.error + " You can try again.";
+
+        auto dialog = std::make_unique<FormDialog> ("Update to " + status.version, message, "Update");
+        dialog->onSubmit = [updates = processor.updates] (FormDialog&) mutable { updates->install(); return juce::Result::ok(); };
+        FormDialog::show (std::move (dialog), this);
+    }
+
+    UpdateButton& getUpdateButton() { return updateButton; }
+
     CommandPalette* getPalette() { return palette.get(); }
     IconButton& getSearchButton() { return searchButton; }
 
@@ -501,6 +525,13 @@ private:
     {
         presetBar.refresh();
         footer.refresh();
+
+        if (--updateTicks < 0)
+        {
+            updateTicks = 60 * 60;   // once a minute: is the last look a day old?
+            processor.updates->checkIfDue();
+        }
+        updateButton.setStatus (processor.updates->getStatus());
 
         if (++historyTicks >= 6)   // ten times a second is plenty for undo
         {
@@ -688,7 +719,8 @@ private:
     IconButton undoButton { "undo", Icons::undo (false), {} }, redoButton { "redo", Icons::undo (true), {} },
                searchButton { "search", Icons::search(), {} };
     TabButton slotA { "A", 7001 }, slotB { "B", 7001 };
-    int historyTicks = 0;
+    UpdateButton updateButton;
+    int historyTicks = 0, updateTicks = 60 * 3;   // the first look comes a little after the start
 
     MuteBanner muteBanner;
     bool startedMuted = false, spaceHeld = false;

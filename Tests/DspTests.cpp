@@ -1098,6 +1098,43 @@ namespace
         tempFolder.deleteRecursively();
     }
 
+    void testUpdates()
+    {
+        std::printf ("\n-- updates --\n");
+
+        check (Updates::isNewer ("0.2.1", "0.2.0") && Updates::isNewer ("0.10.0", "0.9.9") && Updates::isNewer ("1.0", "0.9.9")
+                && Updates::isNewer ("0.2.0.1", "0.2.0"), "a newer version is recognised");
+        check (! Updates::isNewer ("0.2.0", "0.2.0") && ! Updates::isNewer ("0.2", "0.2.0") && ! Updates::isNewer ("0.1.9", "0.2.0")
+                && ! Updates::isNewer ("", "0.2.0") && ! Updates::isNewer ("0.3.0-beta", "0.2.0"), "...and the same, an older or a strange one is not");
+
+        const juce::String hash = juce::String::repeatedString ("ab", 32);
+        auto answer = [&] (const juce::String& tag, const juce::String& name, const juce::String& url, const juce::String& digest,
+                           const juce::String& size = "9000000", const juce::String& extra = {})
+        {
+            return Updates::parseRelease ("{\"tag_name\":\"" + tag + "\"," + extra + "\"assets\":[{\"name\":\"Tini-9.1.0-win64.zip\",\"size\":5},"
+                                          "{\"name\":\"" + name + "\",\"size\":" + size + ",\"browser_download_url\":\"" + url + "\",\"digest\":" + digest + "}]}");
+        };
+        const juce::String name = "Tini-9.1.0-Setup.exe", url = "https://github.com/Sezergumus/tini/releases/download/v9.1.0/" + name,
+                           digest = "\"sha256:" + hash + "\"";
+
+        const auto good = answer ("v9.1.0", name, url, digest);
+        check (good.version == "9.1.0" && good.url == url && good.sha256 == hash && good.size == 9000000, "the setup program of a release is found");
+        check (! answer ("v9.1.0", "Other.exe", url, digest).isValid(), "a release without a setup program is not offered");
+        check (! answer ("v9.1.0", name, "https://example.com/" + name, digest).isValid(), "a setup program from another address is refused");
+        check (! answer ("v9.1.0", name, url, "null").isValid() && ! answer ("v9.1.0", name, url, "\"sha256:12\"").isValid(),
+                "...and one without a checksum");
+        check (! answer ("v9.1.0", name, url, digest, "0").isValid() && ! answer ("v9.1.0", name, url, digest, "900000000").isValid(),
+                "...and one with an impossible size");
+        check (! answer ("v9.1.0", name, url, digest, "9000000", "\"prerelease\":true,").isValid(), "a pre-release is not offered");
+        check (! Updates::parseRelease ("<html>").isValid() && ! Updates::parseRelease ("").isValid() && ! Updates::parseRelease ("[]").isValid(),
+                "an answer that is no release is ignored");
+
+        Updates updates;
+        updates.checkIfDue();
+        updates.install();
+        check (updates.getStatus().state == Updates::State::none && ! updates.getStatus().checked, "the tests never ask GitHub");
+    }
+
     void testPresetEditing()
     {
         std::printf ("\n-- renaming and deleting presets --\n");
@@ -2075,6 +2112,7 @@ void renderUiSnapshots (const juce::File& dir, const juce::String& part);   // T
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
+    Updates::isEnabled() = false;   // no network, and not the settings of the real app
     std::setvbuf (stdout, nullptr, _IONBF, 0);   // what was printed before a crash is not lost
 
     if (argc >= 3 && juce::String (argv[1]) == "--snapshots")
@@ -2116,6 +2154,7 @@ int main (int argc, char** argv)
     testPedalCopies();
     testPresets();
     testPresetEditing();
+    testUpdates();
     testTuner();
     testRigGain();
     testCapturePedal();

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Tini VERSION 0.1.0)
+project(Tini VERSION 0.2.0)
 
 # Link the Visual C++ runtime statically so the exe and the VST3 start on a PC that has no
 # "Visual C++ Redistributable" installed. Set before any target exists so JUCE, the NAM core and
@@ -91,6 +91,8 @@ target_sources(Tini PRIVATE
     Source/PluginProcessor.h
     Source/PluginEditor.cpp
     Source/PluginEditor.h
+    Source/Updates.cpp
+    Source/Updates.h
     Source/Crunch.cpp
     Source/Crunch.h
     Source/PedalCatalog.h
@@ -137,6 +139,17 @@ target_sources(Tini PRIVATE
     Source/UI/PresetList.h
 )
 
+# To try an update without making a release, point both at a local server (they are compiled in):
+#   cmake -B build -DTINI_UPDATE_FEED=http://127.0.0.1:8765/latest.json -DTINI_UPDATE_DOWNLOADS=http://127.0.0.1:8765/
+set(TINI_UPDATE_FEED "" CACHE STRING "Where the app looks for a newer release (empty: GitHub)")
+set(TINI_UPDATE_DOWNLOADS "" CACHE STRING "What the address of an update has to begin with (empty: GitHub)")
+foreach(_option TINI_UPDATE_FEED TINI_UPDATE_DOWNLOADS)
+    if(${_option})
+        message(WARNING "${_option} is ${${_option}}: this build is for testing only")
+        set_property(SOURCE Source/Updates.cpp APPEND PROPERTY COMPILE_DEFINITIONS "${_option}=\"${${_option}}\"")
+    endif()
+endforeach()
+
 # Standalone-only helpers (JucePlugin_Build_Standalone is only defined on the format target, hence the
 # separate files): StandaloneBridge reports the real audio device latency to the UI, StandaloneApp is the
 # application with a window that has no title bar (the header of the UI is the title bar; see the file).
@@ -181,6 +194,7 @@ target_link_libraries(Tini PRIVATE
     juce::juce_audio_processors
     juce::juce_dsp 
     juce::juce_gui_extra
+    juce::juce_cryptography   # checks a downloaded update
     InterFonts
     $<LINK_LIBRARY:WHOLE_ARCHIVE,nam_core_lib>
 )

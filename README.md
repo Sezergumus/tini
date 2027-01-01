@@ -25,7 +25,7 @@ Load captures of real amps, add a pedal board you can rearrange, run it standalo
 
 Most amp sims are either locked to their own models or hide the good stuff behind a paywall.
 tını is the opposite: **bring any `.nam` capture** (there are thousands of free ones on
-[TONE3000](https://www.tone3000.com)), drop it on the window, and play. No account, no subscription, no installer.
+[TONE3000](https://www.tone3000.com)), drop it on the window, and play. No account, no subscription.
 
 - **Plays like a rig, not a settings panel.** Your signal chain is a row of blocks. Drag the amp or any pedal to a new place and the sound follows.
 - **Your gear in one library.** Amp captures, pedal captures, cabinet IRs, sorted by what the files say about themselves. Drop files or zips on the window and they are filed for you.
@@ -81,9 +81,8 @@ tını is the opposite: **bring any `.nam` capture** (there are thousands of fre
 
 ## Install (Windows)
 
-1. Download the latest release from the [Releases page](https://github.com/Sezergumus/tini/releases/latest).
-2. **Standalone:** run `Tini.exe` and pick your audio device in Settings.
-   **Plugin:** copy `Tini.vst3` to `C:\Program Files\Common Files\VST3` and rescan plugins in your DAW.
+1. Download the setup from the [Releases page](https://github.com/Sezergumus/tini/releases/latest).
+2. Run `Tini-x.y.z-Setup.exe`. It installs the app and the VST3, you choose which. Rescan plugins in your DAW after the first install.
 3. tını ships without amp models. Download `.nam` captures and IRs (for example from
    [TONE3000](https://www.tone3000.com)) and drop them on the window: they are filed into the Library
    (`Documents\tini`).
@@ -91,6 +90,13 @@ tını is the opposite: **bring any `.nam` capture** (there are thousands of fre
 > [!NOTE]
 > The download is not code-signed, so Windows SmartScreen may warn. Choose *More info*, then *Run anyway*.
 > The source is right here, you can build it yourself.
+
+**Updates.** tını asks GitHub once a day if there is a newer release (nothing about you is sent, and you can turn it off in
+Settings). If there is one, an *Update* button appears: one click downloads and installs it. The app closes and opens again
+by itself. A DAW is never closed, it loads the new plugin the next time you start it. Presets and your library stay as they are.
+
+**Without the installer.** The zip on the same page has both files: run `Standalone\Tini.exe`, and copy `VST3\Tini.vst3` to
+`C:\Program Files\Common Files\VST3`.
 
 > [!TIP]
 > For the lowest delay use an ASIO driver (your audio interface's own, or
@@ -107,6 +113,8 @@ cmake --build build --config Release
 
 Outputs are in `build/Tini_artefacts/Release/` (`Standalone/Tini.exe` and `VST3/Tini.vst3`).
 `build_and_run.ps1` builds and launches the standalone.
+
+`installer/make_release.ps1` builds the setup and the zip into `dist/` (needs [Inno Setup](https://jrsoftware.org/isinfo.php) 6.7 or newer).
 
 Headless DSP/UI tests:
 

@@ -2526,6 +2526,42 @@ void renderUiSnapshots (const juce::File& dir, const juce::String& part)
                 "no window buttons without a standalone window (plugin in a DAW)");
         report (blocks2.getOverlayKind() == BlockEditor::Overlay::none, "no overlay page at first");
 
+        {
+            auto& button = view->getUpdateButton();
+            report (! button.isVisible(), "no Update button while there is nothing to install");
+
+            Updates::Status status { Updates::State::available, "9.1.0", 0, {}, true };
+            p.updates->setStatus (status);
+            settleLoop (150);
+            report (button.isVisible() && button.isClickable() && button.getButtonText() == "Update", "a newer release shows the Update button");
+            report (! button.getBounds().intersects (view->getSearchButton().getBounds())
+                    && button.getScreenBounds().getRight() < findFirst<PresetBar> (*editor)->getPrevButton().getScreenX(), "...between the search and the presets");
+            save (*editor, dir.getChildFile ("ui_update.png"));
+
+            button.triggerClick();
+            settleLoop (100);
+            auto* dialog = findFirst<FormDialog> (*editor);
+            report (dialog != nullptr, "...and a click says what will happen first");
+            save (*editor, dir.getChildFile ("ui_update_dialog.png"));
+            if (dialog != nullptr)
+                dialog->getCancelButton().triggerClick();
+            settleLoop (400);
+
+            status.state = Updates::State::downloading;
+            status.percent = 41;
+            p.updates->setStatus (status);
+            settleLoop (150);
+            report (button.getButtonText() == "41 %" && ! button.isClickable(), "the button shows how far the download is");
+            save (*editor, dir.getChildFile ("ui_update_download.png"));
+            status.state = Updates::State::installed;
+            p.updates->setStatus (status);
+            settleLoop (150);
+            report (button.getButtonText() == "Restart" && button.getTooltip().contains ("DAW"), "in a DAW the last step is a restart");
+            p.updates->setStatus ({});
+            settleLoop (150);
+            report (! button.isVisible(), "...and without news it is gone again");
+        }
+
         view->getGearButton().triggerClick();
         settleLoop (100);
         auto* settings = dynamic_cast<SettingsPage*> (blocks2.getOverlay());
