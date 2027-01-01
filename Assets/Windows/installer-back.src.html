@@ -1,0 +1,14 @@
+<!doctype html>
+<!-- Background of the installer. Render at 1120x840 (twice the size of the window):
+     chrome --headless --window-size=1120,840 --screenshot=installer-back.png installer-back.src.html -->
+<html><head><meta charset="utf-8"><style>
+@font-face { font-family: Inter; src: url(../../third_party/fonts/Inter/Inter-Regular.ttf); }
+body { margin: 0; width: 1120px; height: 840px; overflow: hidden; background: #0b0b0d; position: relative; }
+.glow { position: absolute; inset: 0; background:
+  radial-gradient(620px 360px at 24% -4%, rgba(255,159,10,.34), transparent 70%),
+  radial-gradient(620px 380px at 54% -8%, rgba(255,55,95,.30), transparent 70%),
+  radial-gradient(620px 380px at 84% -2%, rgba(191,90,242,.30), transparent 70%); }
+svg { position: absolute; left: 76px; top: 84px; height: 124px; }
+</style></head><body><div class="glow"></div>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -22 160 82"><path fill="#fff" d="M4 -16 L16 -22 V42 A6 6 0 0 0 22 48 H32 V60 H22 A18 18 0 0 1 4 42 Z M-2 0 H30 V12 H-2 Z M46 0 H58 V60 H46 Z M76 0 H88 V60 H76 Z M76 26 A26 26 0 0 1 128 26 V60 H116 V26 A14 14 0 0 0 88 26 Z M146 0 H158 V60 H146 Z"/></svg>
+</body></html>

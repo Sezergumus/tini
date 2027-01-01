@@ -21,4 +21,5 @@ build/
 # Local documentation (not committed)
 docs/
 release-build/
+dist/
 *.zip
