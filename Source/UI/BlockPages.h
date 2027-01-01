@@ -10,6 +10,9 @@
 #include "PedalGraphs.h"
 #include "AmpGraph.h"
 
+/** Below this width a page has no room for a list beside its knobs (two blocks are open side by side). */
+constexpr int narrowPageWidth = 700;
+
 //==============================================================================
 /** What a ModelSlot works on: a NAM engine of the processor and how to load / clear it. The amp slot
     and every NAM pedal copy have one. */
@@ -52,7 +55,18 @@ public:
 
     /** Called when the list was shown or hidden. */
     std::function<void()> onBrowseToggled;
-    bool isBrowseOpen() const { return browseOpen; }
+    bool isBrowseOpen() const { return browseOpen && listFits; }
+
+    /** A narrow page (two blocks side by side) has no room for the list: no Browse button either. */
+    void setListFits (bool fits)
+    {
+        if (fits == listFits)
+            return;
+        listFits = fits;
+        browseButton.setVisible (offersBrowse());
+        resized();
+        repaint();
+    }
 
     void setBrowseOpen (bool open)
     {
@@ -60,7 +74,7 @@ public:
             return;
 
         browseOpen = open;
-        browseButton.setVisible (! open);
+        browseButton.setVisible (offersBrowse());
         resized();
         repaint();
 
@@ -92,7 +106,7 @@ public:
     {
         auto buttons = getLocalBounds().reduced (10, 0).withSizeKeepingCentre (getWidth() - 20, 30);
 
-        if (! browseOpen)
+        if (offersBrowse())
         {
             browseButton.setBounds (buttons.removeFromRight (browseWidth));
             buttons.removeFromRight (8);
@@ -137,8 +151,10 @@ private:
 
     int buttonsWidth() const
     {
-        return 2 * 28 + 4 + IconButton::size + (browseOpen ? 0 : browseWidth + 8);
+        return 2 * 28 + 4 + IconButton::size + (offersBrowse() ? browseWidth + 8 : 0);
     }
+
+    bool offersBrowse() const { return listFits && ! browseOpen; }
 
     void step (int delta)
     {
@@ -176,7 +192,7 @@ private:
     }
 
     juce::String name, detail;
-    bool nameIsDim = true, detailIsError = false, browseOpen = true;
+    bool nameIsDim = true, detailIsError = false, browseOpen = true, listFits = true;
 };
 
 //==============================================================================
@@ -542,6 +558,7 @@ public:
 
         // the list of models takes the right column while it is open (NAM mode only), the whole height:
         // everything for picking a model is in it, the strip on the left shows what plays
+        modelSlot.setListFits (getWidth() >= narrowPageWidth);
         laidOutWithBrowser = shouldShowBrowser();
         if (laidOutWithBrowser)
         {
@@ -601,7 +618,7 @@ private:
     /** The list stands next to the knobs. While the guide shows it only helps if there is something in it. */
     bool shouldShowBrowser() const
     {
-        return laidOutInNamMode && (laidOutWithGuide ? ! libraryEmpty : modelSlot.isBrowseOpen());
+        return laidOutInNamMode && getWidth() >= narrowPageWidth && (laidOutWithGuide ? ! libraryEmpty : modelSlot.isBrowseOpen());
     }
 
     static constexpr int browserWidth = 300, levelRowHeight = 32, knobSize = 96;
@@ -748,7 +765,7 @@ public:
             repaint();
         }
 
-        const bool showBrowser = modelSlot->isBrowseOpen() || guided;
+        const bool showBrowser = modelSlot->isBrowseOpen() || (guided && ! isNarrow());
         if (browser->isVisible() != showBrowser)
             browser->setVisible (showBrowser);
 
@@ -843,27 +860,35 @@ public:
     {
         auto header = getLocalBounds().removeFromTop (headerHeight);
 
+        // the name, then the category and what the pedal is doing as far as there is room before the switch
         const auto titleFont = Theme::ui (24.0f, true, -0.02f);
-        const float titleW = titleFont.getStringWidthFloat (title);
+        const float room = (float) header.getWidth() - 130.0f;
+        const float titleW = juce::jmin (room, titleFont.getStringWidthFloat (title) + 4.0f);
         g.setColour (Theme::textHi);
         g.setFont (titleFont);
-        g.drawText (title, header.removeFromLeft ((int) titleW + 4), juce::Justification::centredLeft, false);
+        g.drawText (title, header.removeFromLeft ((int) std::ceil (titleW)), juce::Justification::centredLeft, true);
 
         // the category as a chip in its colour
         const auto chipFont = Theme::ui (12.0f, true);
         const auto chip = juce::Rectangle<float> ((float) header.getX() + 12.0f, (float) header.getCentreY() - 11.0f,
                                                   chipFont.getStringWidthFloat (category) + 20.0f, 22.0f);
-        g.setColour (tint.withAlpha (0.22f));
-        g.fillRoundedRectangle (chip, 11.0f);
-        g.setColour (Theme::light (tint));
-        g.setFont (chipFont);
-        g.drawText (category, chip, juce::Justification::centred, false);
-        g.setFont (Theme::ui (13.0f));
+        const auto statusFont = Theme::ui (13.0f);
+        const float statusW = bypass.getToggleState() && status.isNotEmpty() ? statusFont.getStringWidthFloat ("Reduction 00.0 dB") + 12.0f : 0.0f;
+        const bool showChip = chip.getRight() + (isNarrow() ? statusW : 0.0f) <= room;
+        if (showChip)
+        {
+            g.setColour (tint.withAlpha (0.22f));
+            g.fillRoundedRectangle (chip, 11.0f);
+            g.setColour (Theme::light (tint));
+            g.setFont (chipFont);
+            g.drawText (category, chip, juce::Justification::centred, false);
+        }
+        g.setFont (statusFont);
 
-        if (bypass.getToggleState() && status.isNotEmpty())
+        if (statusW > 0.0f)
         {
             g.setColour (statusLit ? Theme::light (tint) : Theme::textLo);
-            g.drawText (status, juce::Rectangle<float> (chip.getRight() + 12.0f, chip.getY(), 140.0f, chip.getHeight()),
+            g.drawText (status, chip.withX (showChip ? chip.getRight() + 12.0f : chip.getX()).withWidth (statusW),
                         juce::Justification::centredLeft, false);
         }
 
@@ -888,18 +913,24 @@ public:
 
         if (echoView != nullptr)
         {
-            header.removeFromRight (84);   // "Bypassed"
-            noteArea = header.removeFromRight (noteButtons.size() * 84).withSizeKeepingCentre (noteButtons.size() * 84, 32);
+            // the tempo and the notes: in the header, on a narrow page in a row of their own
+            if (isNarrow())
+                header = b.removeFromTop (40);
+            else
+                header.removeFromRight (84);   // "Bypassed"
+
+            const int noteW = isNarrow() ? 70 : 84;
+            noteArea = header.removeFromRight (noteButtons.size() * noteW).withSizeKeepingCentre (noteButtons.size() * noteW, 32);
             auto segments = noteArea;
-            for (auto* b : noteButtons)
-                b->setBounds (segments.removeFromLeft (84));
+            for (auto* button : noteButtons)
+                button->setBounds (segments.removeFromLeft (noteW));
             header.removeFromRight (16);
             if (tapButton.isVisible())
             {
                 tapButton.setBounds (header.removeFromRight (60).withSizeKeepingCentre (60, 30));
                 header.removeFromRight (12);
             }
-            tempoArea = header.removeFromRight (150);
+            tempoArea = header.removeFromRight (juce::jmin (150, header.getWidth()));
         }
 
         if (auto* graph = getGraph())
@@ -911,7 +942,8 @@ public:
         if (modelSlot != nullptr)
         {
             // the list takes the right column under the header, the strip and the knobs the rest
-            if (modelSlot->isBrowseOpen() || guide->isVisible())
+            modelSlot->setListFits (! isNarrow());
+            if (modelSlot->isBrowseOpen() || (guide->isVisible() && ! isNarrow()))
             {
                 browser->setBounds (b.removeFromRight (300));
                 b.removeFromRight (20);
@@ -935,6 +967,8 @@ public:
     }
 
 private:
+    bool isNarrow() const { return getWidth() < narrowPageWidth; }
+
     static constexpr int headerHeight = 44, gateType = 0, compType = 1, delayType = 5, reverbType = 6;
 
     void refreshGate()
@@ -1142,6 +1176,7 @@ public:
         auto b = getLocalBounds();
 
         // the list takes the right column, the whole height; the strip and the filters the rest
+        irSlot.setListFits (getWidth() >= narrowPageWidth);
         if (irSlot.isBrowseOpen())
         {
             browser.setBounds (b.removeFromRight (300));
@@ -1170,9 +1205,37 @@ private:
 };
 
 //==============================================================================
+/** The pin in the corner of a page: keeps the page open beside the next block that is opened. */
+class PinButton : public juce::Button
+{
+public:
+    static constexpr int size = 24;
+
+    PinButton() : juce::Button ("pin") { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+
+    void setPinned (bool pinned)
+    {
+        setToggleState (pinned, juce::dontSendNotification);
+        setTooltip (pinned ? "Unpin: one page at a time" : "Pin: keep this page open beside another one");
+    }
+
+    void paintButton (juce::Graphics& g, bool highlighted, bool down) override
+    {
+        const auto r = getLocalBounds().toFloat();
+        if (highlighted || down || getToggleState())
+        {
+            g.setColour (juce::Colours::white.withAlpha (down ? 0.18f : 0.10f));
+            g.fillEllipse (r);
+        }
+        Icons::draw (g, Icons::pin(), r.withSizeKeepingCentre (14.0f, 14.0f),
+                     getToggleState() || highlighted ? Theme::textHi : Theme::textLo, 1.4f);
+    }
+};
+
+//==============================================================================
 /** The big area below the chain strip: shows the page of the selected block, or a page that takes
-    its place (the Settings page, the tuner) until a block is clicked. The selection is a setting of
-    the editor, not part of a preset. */
+    its place (the Settings page, the tuner) until a block is clicked. A pinned block keeps its page open
+    beside the selected one, in the order of the chain. Neither is part of a preset. */
 class BlockEditor : public juce::Component
 {
 public:
@@ -1183,6 +1246,15 @@ public:
     {
         addChildComponent (ampPage);
         addChildComponent (cabPage);
+        for (size_t i = 0; i < pins.size(); ++i)
+        {
+            pins[i].onClick = [this, i]
+            {
+                if (const auto open = openBlocks(); i < open.size() && onPinClicked)
+                    onPinClicked (open[i]);
+            };
+            addChildComponent (pins[i]);
+        }
         show (PedalCatalog::ampItem);
     }
 
@@ -1190,21 +1262,19 @@ public:
     void show (int block)
     {
         closeOverlay();
-
         shown = block;
-        pedalPage.reset();
-
-        const bool isPedal = PedalCatalog::isPedal (block);
-        if (isPedal)
-        {
-            pedalPage = std::make_unique<PedalPage> (block, processor);
-            addAndMakeVisible (*pedalPage);
-        }
-
         updatePages();
-        resized();
-        repaint();
     }
+
+    /** Keeps the page of `block` open beside the shown one (-1: only the shown one). */
+    void setPinned (int block)
+    {
+        pinned = block;
+        updatePages();
+    }
+
+    /** Called with the block whose pin was clicked. */
+    std::function<void (int)> onPinClicked;
 
     /** Puts `page` in place of the block page. A block click (show) or closeOverlay() brings it back. */
     void showOverlay (std::unique_ptr<juce::Component> page, Overlay kind)
@@ -1216,8 +1286,6 @@ public:
         addAndMakeVisible (*overlay);
 
         updatePages();
-        resized();
-        repaint();
         notifyOverlay();
     }
 
@@ -1229,10 +1297,7 @@ public:
         removeChildComponent (overlay.get());
         overlay.reset();
         overlayKind = Overlay::none;
-
         updatePages();
-        resized();
-        repaint();
 
         if (notify)
             notifyOverlay();
@@ -1246,21 +1311,39 @@ public:
 
     int getShownBlock() const { return shown; }
 
+    /** The blocks whose pages are open, as they follow each other in the chain. */
+    std::vector<int> openBlocks() const
+    {
+        if (pinned < 0 || pinned == shown)
+            return { shown };
+
+        const auto order = processor.getChainOrder();
+        const bool pinnedFirst = std::find (order.begin(), order.end(), pinned) < std::find (order.begin(), order.end(), shown);
+        return pinnedFirst ? std::vector<int> { pinned, shown } : std::vector<int> { shown, pinned };
+    }
+
     void refresh()
     {
+        if (openBlocks() != laidOut)   // a block was dragged past the other
+            updatePages();
+
         if (ampPage.isVisible())
             ampPage.refresh();
         if (cabPage.isVisible())
             cabPage.refresh();
-        if (pedalPage != nullptr && pedalPage->isVisible())
-            pedalPage->refresh();
+        for (auto& page : pedalPages)
+            if (page->isVisible())
+                page->refresh();
     }
 
     void paint (juce::Graphics& g) override
     {
-        // the page takes the colour of its block; the pedal picker the accent, the tuner green
+        // a page takes the colour of its block; the pedal picker the accent, the tuner green
         if (overlay == nullptr)
-            Theme::drawTintedPanel (g, getLocalBounds().toFloat(), blockColour (shown));
+        {
+            for (size_t i = 0; i < laidOut.size(); ++i)
+                Theme::drawTintedPanel (g, paneArea (i).toFloat(), blockColour (laidOut[i]));
+        }
         else if (overlayKind == Overlay::addPedal)
             Theme::drawTintedPanel (g, getLocalBounds().toFloat(), Theme::accent);
         else if (overlayKind == Overlay::tuner || overlayKind == Overlay::setup)
@@ -1271,27 +1354,84 @@ public:
 
     void resized() override
     {
-        const auto inner = getLocalBounds().reduced (32, 24);
-        ampPage.setBounds (inner);
-        cabPage.setBounds (inner);
-        if (pedalPage != nullptr)
-            pedalPage->setBounds (inner);
+        for (size_t i = 0; i < laidOut.size(); ++i)
+        {
+            const auto pane = paneArea (i);
+            if (auto* page = pageOf (laidOut[i]))
+                page->setBounds (pane.reduced (laidOut.size() > 1 ? 24 : 32, 24));
+            pins[i].setBounds (pane.getRight() - PinButton::size - 6, pane.getY() + 5, PinButton::size, PinButton::size);
+        }
         if (overlay != nullptr)
-            overlay->setBounds (inner);
+            overlay->setBounds (getLocalBounds().reduced (32, 24));
     }
 
     AmpPage& getAmpPage() { return ampPage; }
     CabPage& getCabPage() { return cabPage; }
-    PedalPage* getPedalPage() { return pedalPage.get(); }
+
+    /** The page of the selected block if it is a pedal. */
+    PedalPage* getPedalPage() { return pedalPageOf (shown); }
+
+    /** The open page of a block, or nullptr. */
+    juce::Component* pageOf (int block)
+    {
+        if (block == PedalCatalog::ampItem)
+            return &ampPage;
+        if (block == cabBlock)
+            return &cabPage;
+        return pedalPageOf (block);
+    }
+
+    PinButton& getPin (size_t pane) { return pins[pane]; }
 
 private:
+    PedalPage* pedalPageOf (int block)
+    {
+        for (auto& page : pedalPages)
+            if (page->getItem() == block)
+                return page.get();
+        return nullptr;
+    }
+
+    juce::Rectangle<int> paneArea (size_t pane) const
+    {
+        constexpr int gap = 12;
+        const auto b = getLocalBounds();
+        if (laidOut.size() < 2)
+            return b;
+        const int w = (b.getWidth() - gap) / 2;
+        return pane == 0 ? b.withWidth (w) : b.withLeft (b.getRight() - w);
+    }
+
+    /** Creates, drops, shows and places the pages so they match what is open. */
     void updatePages()
     {
+        laidOut = openBlocks();
+        auto isOpen = [this] (int block) { return std::find (laidOut.begin(), laidOut.end(), block) != laidOut.end(); };
+
+        pedalPages.erase (std::remove_if (pedalPages.begin(), pedalPages.end(), [&] (auto& page) { return ! isOpen (page->getItem()); }),
+                          pedalPages.end());
+        for (int block : laidOut)
+            if (PedalCatalog::isPedal (block) && pedalPageOf (block) == nullptr)
+            {
+                pedalPages.push_back (std::make_unique<PedalPage> (block, processor));
+                addAndMakeVisible (*pedalPages.back());
+            }
+
         const bool pagesVisible = overlay == nullptr;
-        ampPage.setVisible (pagesVisible && shown == PedalCatalog::ampItem);
-        cabPage.setVisible (pagesVisible && shown == cabBlock);
-        if (pedalPage != nullptr)
-            pedalPage->setVisible (pagesVisible);
+        ampPage.setVisible (pagesVisible && isOpen (PedalCatalog::ampItem));
+        cabPage.setVisible (pagesVisible && isOpen (cabBlock));
+        for (auto& page : pedalPages)
+            page->setVisible (pagesVisible);
+
+        for (size_t i = 0; i < pins.size(); ++i)
+        {
+            pins[i].setVisible (pagesVisible && i < laidOut.size());
+            pins[i].setPinned (i < laidOut.size() && laidOut[i] == pinned);
+            pins[i].toFront (false);
+        }
+
+        resized();
+        repaint();
     }
 
     void notifyOverlay()
@@ -1303,8 +1443,10 @@ private:
     TiniAudioProcessor& processor;
     AmpPage ampPage;
     CabPage cabPage;
-    std::unique_ptr<PedalPage> pedalPage;
+    std::vector<std::unique_ptr<PedalPage>> pedalPages;
+    std::array<PinButton, 2> pins;
     std::unique_ptr<juce::Component> overlay;
     Overlay overlayKind = Overlay::none;
-    int shown = PedalCatalog::ampItem;
+    int shown = PedalCatalog::ampItem, pinned = -1;
+    std::vector<int> laidOut;
 };

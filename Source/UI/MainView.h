@@ -15,8 +15,8 @@
 #include "../DropoutWatch.h"
 #include "../StandaloneHooks.h"
 
-/** The whole UI, laid out in a fixed design space (Theme::designWidth x designHeight).
-    The editor scales this component to whatever window size the user picks.
+/** The whole UI. It is never smaller than the design space (Theme::designWidth x designHeight); in a bigger window
+    the editor gives it more room and scales it up a little (see TiniAudioProcessorEditor).
 
     Two pages, chosen with the tabs in the header. Rig: the chain strip and the page of the block that is
     selected in the strip. Library: the files in Documents/tini in four sections. The header (name, tabs,
@@ -122,6 +122,8 @@ public:
         };
 
         chain.onSelect = [this] (int block) { blocks.show (block); };
+        chain.onPinned = [this] (int block) { blocks.setPinned (block); };
+        blocks.onPinClicked = [this] (int block) { chain.perform (block, BlockAction::pin); };
         chain.onAddRequested = [this] { togglePedalPicker(); };
         blocks.show (chain.getSelected());
 

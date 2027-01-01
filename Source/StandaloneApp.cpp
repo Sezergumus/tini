@@ -33,7 +33,7 @@ namespace
             setSize (getWidth(), getHeight() - bar);
         }
 
-        /** Fits the window to the screen (as large as the locked aspect ratio allows) or puts it back. */
+        /** Fills the screen (without the taskbar) or puts the window back. */
         void toggleFitToScreen()
         {
             if (fitted)
@@ -49,9 +49,7 @@ namespace
             if (display == nullptr)
                 return;
 
-            const auto area = display->userArea;
-            setBoundsConstrained (area);
-            setCentrePosition (area.getCentre());
+            setBoundsConstrained (display->userArea);
             fitted = true;
         }
 

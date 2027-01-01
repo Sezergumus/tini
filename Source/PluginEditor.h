@@ -5,8 +5,8 @@
 #include "UI/MainView.h"
 
 //==============================================================================
-/** Thin host window: it owns a MainView that is drawn in a fixed design space
-    and simply scales it to the current window size (aspect ratio is locked). */
+/** Thin host window around a MainView. A bigger window is used for both: up to 125 % everything just grows, past
+    that half of the gain goes into more room for the pages. Any shape of window works. */
 class TiniAudioProcessorEditor : public juce::AudioProcessorEditor
 {
 public:
@@ -14,6 +14,9 @@ public:
     ~TiniAudioProcessorEditor() override = default;
 
     void resized() override;
+
+    /** How much the UI is scaled in a window of this size. */
+    static float scaleFor (int width, int height);
 
 private:
     MainView view;

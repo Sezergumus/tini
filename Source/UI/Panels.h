@@ -40,7 +40,7 @@ inline NamMetadata::Info namPedalInfo (TiniAudioProcessor& p, int copy)
 
 //==============================================================================
 /** What the menu of a block can do (see ChainBar::perform). */
-enum class BlockAction { toggle = 1, duplicate, moveLeft, moveRight, resetKnobs, remove };
+enum class BlockAction { toggle = 1, duplicate, moveLeft, moveRight, resetKnobs, remove, pin };
 
 /** The three dots of a tile: open the block's menu. */
 class TileMenuButton : public juce::Button
@@ -184,6 +184,17 @@ public:
         updateFill();
     }
 
+    /** The page of this block is kept open beside the selected one: an outline in its colour. */
+    void setPinned (bool shouldBePinned)
+    {
+        if (pinned == shouldBePinned)
+            return;
+        pinned = shouldBePinned;
+        repaint();
+    }
+
+    bool isPinned() const { return pinned; }
+
     /** The value line of the amp and the cab tile (a pedal tile reads its own first knob). */
     void setDetail (const juce::String& text)
     {
@@ -256,8 +267,9 @@ public:
                                                      tint.withAlpha (0.0f), r.getX(), r.getBottom(), false));
             g.fillPath (card);
             // a selected pedal that is bypassed only gets the outline: filled would read as on
-            g.setColour (selected ? tint : juce::Colours::white.withAlpha (0.06f));
-            g.drawRoundedRectangle (r.reduced (selected ? 2.0f : 1.5f), radius, selected ? 2.0f : 1.0f);
+            const bool open = selected || pinned;
+            g.setColour (open ? tint : juce::Colours::white.withAlpha (0.06f));
+            g.drawRoundedRectangle (r.reduced (open ? 2.0f : 1.5f), radius, open ? 2.0f : 1.0f);
         }
 
         const auto titleColour  = isFilled() ? juce::Colours::white : on ? Theme::textHi : Theme::textMid;
@@ -350,7 +362,7 @@ private:
     juce::AudioProcessorValueTreeState& apvts;
     juce::Colour tint;
     juce::String title, detail, shortDetail;   // shortDetail: the value alone, for a narrow tile
-    bool selected = false, hover = false, lastActive = true, customDetail = false;
+    bool selected = false, pinned = false, hover = false, lastActive = true, customDetail = false;
 
     TileDot dot;
     TileMenuButton menuButton;
@@ -444,6 +456,13 @@ public:
     void setSelected (int block)
     {
         selectedBlock = block;
+        applySelection();
+    }
+
+    /** -1 for none. */
+    void setPinned (int block)
+    {
+        pinnedBlock = block;
         applySelection();
     }
 
@@ -645,7 +664,10 @@ private:
     void applySelection()
     {
         for (auto& item : items)
+        {
             item.comp->setSelected (item.id == selectedBlock);
+            item.comp->setPinned (item.id == pinnedBlock);
+        }
     }
 
     void timerCallback() override
@@ -706,7 +728,7 @@ private:
 
     std::vector<Item> items;
     std::vector<juce::Rectangle<int>> targets;
-    int stripHeight = 0, availableWidth = 0, itemsRight = 0, selectedBlock = PedalCatalog::ampItem, pressedItem = -1;
+    int stripHeight = 0, availableWidth = 0, itemsRight = 0, selectedBlock = PedalCatalog::ampItem, pinnedBlock = -1, pressedItem = -1;
 
     bool armed = false, dragging = false;
     int dragIndex = -1, grabOffsetX = 0;
@@ -866,8 +888,17 @@ public:
 
     int getSelected() const { return selected; }
 
+    /** Called when a block was pinned (its page stays open beside the selected one) or unpinned (-1). */
+    std::function<void (int)> onPinned;
+    int getPinned() const { return pinned; }
+
     void select (int block)
     {
+        if (block == pinned && selected != block)
+            block = selected;   // its page is open already: both stay (and what covers them closes)
+        else if (block != selected)
+            previous = selected;
+
         selected = block;
         strip.setSelected (block);
         scrollToSelected();
@@ -891,7 +922,8 @@ public:
             case BlockAction::duplicate:  return isPedal && ChainStrip::firstFreeCopy (apvts, PedalCatalog::typeOf (block)) >= 0;
             case BlockAction::moveLeft:   return ! order.empty() && order.front() != block;
             case BlockAction::moveRight:  return ! order.empty() && order.back() != block;
-            case BlockAction::resetKnobs: return true;
+            case BlockAction::resetKnobs:
+            case BlockAction::pin:        return true;
         }
         return false;
     }
@@ -931,6 +963,10 @@ public:
                         setValue (id, param->convertFrom0to1 (param->getDefaultValue()));
                 break;
 
+            case BlockAction::pin:
+                setPinned (block == pinned ? -1 : block);
+                break;
+
             case BlockAction::remove:
                 setValue (PedalCatalog::addedId (block), 0.0f);
                 if (PedalCatalog::typeOf (block) == PedalCatalog::captureType)   // it lets go of its model
@@ -958,6 +994,7 @@ public:
             add (BlockAction::duplicate, "Duplicate");
             menu.addSeparator();
         }
+        add (BlockAction::pin, block == pinned ? "Unpin page" : "Pin page");
         add (BlockAction::moveLeft, "Move left");
         add (BlockAction::moveRight, "Move right");
         add (BlockAction::resetKnobs, block == cabBlock ? "Reset filters" : "Reset knobs");
@@ -1055,6 +1092,26 @@ public:
     }
 
 private:
+    bool isPartOfChain (int block) const { return ! PedalCatalog::isPedal (block) || ChainStrip::isInChain (apvts, block); }
+
+    void setPinned (int block)
+    {
+        const int old = pinned;
+        pinned = block;
+        strip.setPinned (block);
+        if (onPinned)
+            onPinned (block);
+
+        // the open page was pinned: the one that was open before comes beside it
+        if (block >= 0 && block == selected)
+        {
+            const int beside = old >= 0 ? old : previous;
+            select (beside != block && isPartOfChain (beside) ? beside
+                    : block == PedalCatalog::ampItem          ? cabBlock
+                                                              : PedalCatalog::ampItem);
+        }
+    }
+
     juce::uint64 currentMask() const
     {
         juce::uint64 mask = 0;
@@ -1076,8 +1133,11 @@ private:
         strip.layoutItems (juce::jmax (BlockTile::height, getHeight() - 8), viewport.getWidth());
         strip.setSelected (selected);
 
-        // the selected pedal left the chain: fall back to the amp
-        if (PedalCatalog::isPedal (selected) && ! ChainStrip::isInChain (apvts, selected))
+        // a pedal that left the chain takes its page along; the selected one falls back to the amp
+        const bool selectedLeft = ! isPartOfChain (selected);
+        if (pinned >= 0 && (! isPartOfChain (pinned) || (selectedLeft && pinned == PedalCatalog::ampItem)))
+            setPinned (-1);
+        if (selectedLeft)
             select (PedalCatalog::ampItem);
 
         addButton.setEnabled (anyPedalLeft());
@@ -1224,7 +1284,7 @@ private:
     ChainStrip strip;
     juce::Viewport viewport;
     AddButton addButton;
-    int selected = PedalCatalog::ampItem;
+    int selected = PedalCatalog::ampItem, previous = PedalCatalog::ampItem, pinned = -1;
     juce::uint64 shownMask = 0;
     PedalCatalog::ChainOrder shownOrder {};
 };

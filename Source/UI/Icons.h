@@ -167,7 +167,6 @@ namespace Icons
     //==========================================================================
     // Small actions (the model list, the model strip)
 
-    /** A magnifier: search. */
     /** A speaker with sound waves, or with a cross while muted. Fills the square evenly, so it sits centred. */
     inline Glyph speaker (bool muted)
     {
@@ -203,6 +202,7 @@ namespace Icons
         return g;
     }
 
+    /** A magnifier: search. */
     inline Glyph search()
     {
         Glyph g;
@@ -246,6 +246,16 @@ namespace Icons
         Glyph g;
         for (float x : { 0.22f, 0.5f, 0.78f })
             detail::circle (g.dots, x, 0.5f, 0.07f);
+        return g;
+    }
+
+    /** A drawing pin: keep a page open. */
+    inline Glyph pin()
+    {
+        Glyph g;
+        detail::poly (g.line, { { 0.3f, 0.1f }, { 0.7f, 0.1f } });
+        detail::poly (g.line, { { 0.37f, 0.1f }, { 0.37f, 0.4f }, { 0.22f, 0.6f }, { 0.78f, 0.6f }, { 0.63f, 0.4f }, { 0.63f, 0.1f } });
+        detail::poly (g.line, { { 0.5f, 0.6f }, { 0.5f, 0.9f } });
         return g;
     }
 

@@ -228,6 +228,55 @@ static void checkGraphsAndGuides (const juce::File& dir)
     setParam (p, "REVERB_MIX", 60.0f);
     wait (100);
     shot ("new_reverb_long.png");
+
+    // two pages side by side: a pinned one stays while others open
+    {
+        bar.select (comp);
+        bar.perform (comp, BlockAction::pin);
+        wait (100);
+        report (bar.getPinned() == comp && blocks.openBlocks() == std::vector<int> ({ comp, reverb }), "pinning a page brings the last one beside it, in the order of the chain");
+        report (bar.tileOf (comp)->isPinned() && blocks.pageOf (comp)->isVisible() && blocks.pageOf (comp)->getRight() < blocks.pageOf (reverb)->getX(), "...the tile is marked and the pages do not overlap");
+        shot ("new_two_pedals.png");
+        bar.select (delay);
+        wait (100);
+        shot ("new_two_delay.png");
+        bar.select (comp);
+        report (bar.getSelected() == delay && blocks.openBlocks().size() == 2, "a click on the pinned block keeps both");
+        bar.select (PedalCatalog::ampItem);
+        blocks.getPin (1).onClick();   // the amp comes after the compressor
+        wait (100);
+        report (bar.getPinned() == PedalCatalog::ampItem && bar.getSelected() == comp, "the pin of the other page swaps the roles");
+        bar.select (cabBlock);
+        wait (100);
+        report (blocks.openBlocks() == std::vector<int> ({ PedalCatalog::ampItem, cabBlock }), "the amp and the cab fit side by side");
+        shot ("new_two_amp_cab.png");
+        bar.perform (cabBlock, BlockAction::moveLeft);
+        wait (100);
+        report (blocks.getCabPage().getX() < blocks.getAmpPage().getX(), "...and change places with their blocks");
+        bar.perform (cabBlock, BlockAction::moveRight);
+        bar.select (gate);
+        bar.perform (gate, BlockAction::pin);
+        bar.perform (gate, BlockAction::remove);
+        wait (100);
+        report (bar.getPinned() == -1 && blocks.openBlocks().size() == 1, "a pinned pedal that leaves the chain closes its page");
+        bar.addPedal (gate);
+
+        // a bigger window: some of it makes things larger, some makes room
+        editor->setSize (1920, 1040);
+        bar.select (PedalCatalog::ampItem);
+        bar.perform (PedalCatalog::ampItem, BlockAction::pin);
+        bar.select (delay);
+        wait (150);
+        report (view->getWidth() > 1300 && view->getHeight() >= 700 && view->getTransform().getScaleFactor() > 1.25f, "a full screen gives the pages more room");
+        shot ("new_window_full.png");
+        bar.perform (PedalCatalog::ampItem, BlockAction::pin);
+        editor->setSize (1120, 900);
+        wait (100);
+        report (view->getHeight() == 900, "a tall window is used to its height");
+        shot ("new_window_tall.png");
+        editor->setSize (1120, 700);
+        wait (100);
+    }
     bar.perform (reverb, BlockAction::remove);
     bar.perform (comp, BlockAction::remove);
 
