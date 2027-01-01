@@ -143,7 +143,7 @@ public:
     PedalRow* findRow (const juce::String& addedID) const
     {
         for (auto* row : rows)
-            if (addedID == PedalCatalog::addedBaseId (row->getType()))
+            if (addedID == PedalCatalog::all()[(size_t) row->getType()].addedID)
                 return row;
         return nullptr;
     }

@@ -11,6 +11,8 @@
 #include "TunerView.h"
 #include "PedalPicker.h"
 #include "LibraryPage.h"
+#include "SetupPage.h"
+#include "../DropoutWatch.h"
 #include "../StandaloneHooks.h"
 
 /** The whole UI, laid out in a fixed design space (Theme::designWidth x designHeight).
@@ -76,6 +78,12 @@ public:
 
         muteBanner.onUnmute = [this] { processor.setOutputMuted (false); };
         addChildComponent (muteBanner);
+        dropoutButton.onClick = [this]
+        {
+            if (blocks.getOverlayKind() != BlockEditor::Overlay::settings)
+                toggleSettings();
+        };
+        addChildComponent (dropoutButton);
         startedMuted = standalone && processor.isOutputMuted();
 
         setShortcutTooltip (undoButton, "Undo", "Ctrl+Z");
@@ -99,6 +107,11 @@ public:
         blocks.onOverlayChanged = [this]
         {
             const bool settingsOpen = blocks.getOverlayKind() == BlockEditor::Overlay::settings;
+
+            // however the setup was left, it does not come back by itself
+            if (setupOpen && blocks.getOverlayKind() != BlockEditor::Overlay::setup)
+                processor.setSetupDone (true);
+            setupOpen = blocks.getOverlayKind() == BlockEditor::Overlay::setup;
 
             gearButton.setToggleState (settingsOpen, juce::dontSendNotification);
             footer.setTunerOpen (blocks.getOverlayKind() == BlockEditor::Overlay::tuner);
@@ -172,7 +185,7 @@ public:
 
         // A / B right of the place of the Save button
         {
-            auto ab = juce::Rectangle<int> (presetBar.getX() + presetBar.getSaveButton().getRight() + 20, 0, getWidth(), headerH);
+            auto ab = juce::Rectangle<int> (presetBar.getX() + PresetBar::saveRight + 20, 0, getWidth(), headerH);
             slotA.setBounds (ab.removeFromLeft (slotA.getIdealWidth()));
             slotB.setBounds (ab.removeFromLeft (slotB.getIdealWidth()));
         }
@@ -187,13 +200,20 @@ public:
         auto blockArea = b.reduced (margin, 0).withTrimmedBottom (8).withTrimmedTop (4);
         // Settings, and the tuner opened from the Library, also take the chain strip's place (there is no strip then)
         const auto overlay = blocks.getOverlayKind();
-        if (overlay == BlockEditor::Overlay::settings
+        if (overlay == BlockEditor::Overlay::settings || overlay == BlockEditor::Overlay::setup
             || (page == Page::library && overlay != BlockEditor::Overlay::none && overlay != BlockEditor::Overlay::addPedal))
             blockArea.setTop (chainArea.getY());
         blocks.setBounds (blockArea);
 
-        muteBanner.setBounds (juce::Rectangle<int> (MuteBanner::width, MuteBanner::height)
-                                  .withCentre ({ blockArea.getCentreX(), blockArea.getBottom() - 8 - MuteBanner::height / 2 }));
+        // in the footer: the mute note next to the mute button, the dropout warning left of the tuner
+        {
+            const auto mute = footer.getMuteButton().getBounds() + footer.getPosition();
+            muteBanner.setBounds (juce::Rectangle<int> (MuteBanner::width, MuteBanner::height)
+                                      .withCentre ({ mute.getX() - 10 - MuteBanner::width / 2, mute.getCentreY() }));
+            const int left = footer.getX() + footer.inMeter.getRight(), right = footer.getX() + footer.getTunerButton().getX();
+            dropoutButton.setBounds (juce::Rectangle<int> (DropoutButton::width, DropoutButton::height)
+                                         .withCentre ({ (left + right) / 2, mute.getCentreY() }));
+        }
 
         // the Library takes the place of the chain strip and the block page
         library.setBounds (blockArea.withTop (chainArea.getY()));
@@ -332,8 +352,23 @@ public:
             {
                 juce::MessageManager::callAsync ([safe] { if (safe != nullptr) safe->blocks.closeOverlay(); });
             };
+            page->onRunSetup = [safe = juce::Component::SafePointer<MainView> (this)]
+            {
+                juce::MessageManager::callAsync ([safe] { if (safe != nullptr) safe->showSetup(); });
+            };
             blocks.showOverlay (std::move (page), BlockEditor::Overlay::settings);
         }
+    }
+
+    /** Opens the three setup steps (by itself on the first start of the standalone, or from Settings). */
+    void showSetup()
+    {
+        auto setup = std::make_unique<SetupPage> (processor, [this] { return footer.inMeter.getPeakDb(); });
+        setup->onClose = [safe = juce::Component::SafePointer<MainView> (this)]
+        {
+            juce::MessageManager::callAsync ([safe] { if (safe != nullptr) safe->showPage (Page::rig); });
+        };
+        blocks.showOverlay (std::move (setup), BlockEditor::Overlay::setup);
     }
 
     /** Opens the pedal picker in place of the block page (the "+" button), or closes it again. */
@@ -388,6 +423,7 @@ public:
     IconButton& getRedoButton() { return redoButton; }
     TabButton& getSlotButton (int slot) { return slot == 0 ? slotA : slotB; }
     MuteBanner& getMuteBanner() { return muteBanner; }
+    DropoutButton& getDropoutButton() { return dropoutButton; }
 
     GearButton& getGearButton() { return gearButton; }
     WindowButton& getMinimiseButton() { return minimiseButton; }
@@ -439,7 +475,10 @@ private:
         (processor.history.getActiveSlot() == 0 ? slotA : slotB).setToggleState (true, juce::dontSendNotification);
 
         startedMuted = startedMuted && processor.isOutputMuted();
-        muteBanner.setVisible (startedMuted && page == Page::rig && blocks.getOverlayKind() == BlockEditor::Overlay::none);
+        muteBanner.setVisible (startedMuted && blocks.getOverlayKind() != BlockEditor::Overlay::setup);
+
+        if (standalone)
+            watchAudioDevice();
 
         if (library.isVisible())
             library.refresh();
@@ -453,6 +492,46 @@ private:
         if (maximiseButton.isVisible())
             if (auto& fitted = StandaloneHooks::controller().isMaximised)
                 maximiseButton.setFitted (fitted());
+    }
+
+    /** Standalone: opens the setup on the first start and looks for dropouts twice a second. (The device manager is
+        not there yet while the window is being built, so this is the timer's job.) */
+    void watchAudioDevice()
+    {
+        auto& getManager = StandaloneHooks::controller().deviceManager;
+        auto* manager = getManager ? getManager() : nullptr;
+        if (manager == nullptr)
+            return;
+
+        if (! setupChecked)
+        {
+            setupChecked = true;
+            if (! processor.isSetupDone())
+                showSetup();
+        }
+
+        if (++deviceTicks < 30)
+            return;
+        deviceTicks = 0;
+
+        // opening a device or changing the buffer makes a few dropouts of its own
+        const auto setup = manager->getAudioDeviceSetup();
+        const auto device = setup.outputDeviceName + "|" + juce::String (setup.bufferSize) + "|" + juce::String (setup.sampleRate);
+        if (device != watchedDevice)
+        {
+            watchedDevice = device;
+            settleTicks = 6;
+        }
+        if (settleTicks > 0)
+        {
+            --settleTicks;
+            dropouts.reset();
+        }
+        else
+        {
+            dropouts.update (manager->getXRunCount(), juce::Time::getMillisecondCounterHiRes());
+        }
+        dropoutButton.setVisible (dropouts.isWarning());
     }
 
     //==========================================================================
@@ -503,6 +582,11 @@ private:
 
     MuteBanner muteBanner;
     bool startedMuted = false, spaceHeld = false;
+    DropoutButton dropoutButton;
+    DropoutWatch dropouts;
+    juce::String watchedDevice;
+    int deviceTicks = 0, settleTicks = 0;
+    bool setupChecked = false, setupOpen = false;
     juce::Component::SafePointer<juce::Component> keySource;
 
     GearButton gearButton;
@@ -520,7 +604,8 @@ private:
     {
         const bool overlayOpen = blocks.getOverlayKind() != BlockEditor::Overlay::none
                               && blocks.getOverlayKind() != BlockEditor::Overlay::addPedal;
-        const bool settingsOpen = blocks.getOverlayKind() == BlockEditor::Overlay::settings;
+        const bool settingsOpen = blocks.getOverlayKind() == BlockEditor::Overlay::settings
+                               || blocks.getOverlayKind() == BlockEditor::Overlay::setup;
         const bool libraryShown = page == Page::library && ! overlayOpen;
 
         library.setVisible (libraryShown);

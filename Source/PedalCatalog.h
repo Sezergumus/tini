@@ -88,13 +88,13 @@ namespace PedalCatalog
         const char* subtitle;
         juce::uint32 colour;
         const char* onID;      // bypass switch (true = pedal active)
-        const char* addedID;   // nullptr = permanent pedal that cannot be removed
+        const char* addedID;   // "in the chain" switch
         bool postAmp;
         std::vector<Knob> knobs;
         const char* category;  // shown in the add-pedal menu
         bool fromLibrary = false;   // not a built-in pedal: it is added from a file of the library (NAM pedal)
-
-        bool isRemovable() const { return addedID != nullptr; }
+        bool startsInChain = false; // the first copy is in a new chain
+        const char* optionID = nullptr;   // a parameter without a knob that belongs to the pedal (the delay's note)
     };
 
     inline const std::vector<Pedal>& all()
@@ -104,16 +104,16 @@ namespace PedalCatalog
             { "NOISE GATE", "TIGHT GATE",     0xffb28cff, "GATE_ON",   "GATE_ADDED",   false,
               { { "THRESH",  "GATE_THRESH", 0, " dB" }, { "RELEASE", "GATE_REL", 0, " ms" } }, "DYNAMICS" },
 
-            { "COMPRESSOR", "STUDIO FET",     0xff3dd3ee, "COMP_ON",   nullptr,        false,
+            { "COMPRESSOR", "STUDIO FET",     0xff3dd3ee, "COMP_ON",   "COMP_ADDED",   false,
               { { "SUSTAIN", "COMP_SUST", 0, "" },      { "ATTACK",  "COMP_ATT",  0, " ms" },
-                { "BLEND",   "COMP_MIX",  0, " %" },    { "LEVEL",   "COMP_LVL",  1, " dB" } }, "DYNAMICS" },
+                { "BLEND",   "COMP_MIX",  0, " %" },    { "LEVEL",   "COMP_LVL",  1, " dB" } }, "DYNAMICS", false, true },
 
             { "BOOST",      "CLEAN BOOST",    0xff6fdc8c, "BOOST_ON",  "BOOST_ADDED",  false,
               { { "GAIN",    "BOOST_GAIN", 1, " dB" } }, "GAIN" },
 
-            { "OVERDRIVE",  "TS-MOD CIRCUIT", 0xffffa43f, "OD_ON",     nullptr,        false,
+            { "OVERDRIVE",  "TS-MOD CIRCUIT", 0xffffa43f, "OD_ON",     "OD_ADDED",     false,
               { { "GAIN",    "OD_GAIN",  1, "" },      { "TONE",    "OD_TONE",   1, "" },
-                { "LEVEL",   "OD_LVL",   1, "" } }, "GAIN" },
+                { "LEVEL",   "OD_LVL",   1, "" } }, "GAIN", false, true },
 
             { "CHORUS",     "ANALOG BBD",     0xff5aa8ff, "CHORUS_ON", "CHORUS_ADDED", true,
               { { "RATE",    "CHORUS_RATE", 1, " Hz" }, { "DEPTH",   "CHORUS_DEPTH", 0, " %" },
@@ -121,7 +121,7 @@ namespace PedalCatalog
 
             { "DELAY",      "TAPE ECHO",      0xffff7ab8, "DELAY_ON",  "DELAY_ADDED",  true,
               { { "TIME",    "DELAY_TIME", 0, " ms" },  { "FEEDBACK", "DELAY_FB",    0, " %" },
-                { "MIX",     "DELAY_MIX",  0, " %" } }, "TIME" },
+                { "MIX",     "DELAY_MIX",  0, " %" } }, "TIME", false, false, "DELAY_NOTE" },
 
             { "REVERB",     "ROOM / HALL",    0xff4be3c1, "REVERB_ON", "REVERB_ADDED", true,
               { { "SIZE",    "REVERB_SIZE", 0, " %" },  { "DAMP",    "REVERB_DAMP",  0, " %" },
@@ -309,20 +309,19 @@ namespace PedalCatalog
         return suffixedId (pedalOf (item).knobs[(size_t) knob].paramID, copyOf (item));
     }
 
-    /** The "<NAME>_ADDED" id of copy 0 of a pedal type (also for pedals whose first copy cannot be removed). */
-    inline juce::String addedBaseId (int type)
-    {
-        const auto& p = all()[(size_t) type];
-        return p.addedID != nullptr ? juce::String (p.addedID)
-                                    : juce::String (p.onID).upToLastOccurrenceOf ("_ON", false, false) + "_ADDED";
-    }
+    /** Id of the "in chain" switch. */
+    inline juce::String addedId (int item) { return suffixedId (pedalOf (item).addedID, copyOf (item)); }
 
-    /** Copy 0 of a permanent pedal is always in the chain; every other copy can be added and removed. */
-    inline bool isRemovable (int item) { return copyOf (item) > 0 || pedalOf (item).isRemovable(); }
-
-    /** Id of the "in chain" switch, or an empty string for a permanent pedal. */
-    inline juce::String addedId (int item)
+    /** Every parameter that makes up the sound of a pedal (the knobs and the option), without the bypass and
+        "in chain" switches. The same position means the same control on every copy of a type. */
+    inline juce::StringArray soundIds (int item)
     {
-        return isRemovable (item) ? suffixedId (addedBaseId (typeOf (item)), copyOf (item)) : juce::String();
+        juce::StringArray ids;
+        const auto& p = pedalOf (item);
+        for (const auto& k : p.knobs)
+            ids.add (suffixedId (k.paramID, copyOf (item)));
+        if (p.optionID != nullptr)
+            ids.add (suffixedId (p.optionID, copyOf (item)));
+        return ids;
     }
 }

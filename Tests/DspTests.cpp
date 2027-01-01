@@ -1,6 +1,8 @@
 // Minimal headless checks for the audio engine. Exit code 0 = all passed.
 #include "../Source/PluginProcessor.h"
 #include "../Source/LibraryPaths.h"
+#include "../Source/DropoutWatch.h"
+#include "../Source/DSP/CabResponse.h"
 #include "NAM/get_dsp.h"
 
 namespace
@@ -805,14 +807,14 @@ namespace
         std::printf ("\n-- pedal copies --\n");
         const int from = 20 * blockSize;
 
-        // Copy 0 keeps the old parameter ids; permanent pedals only have switches on later copies.
+        // Copy 0 keeps the old parameter ids; the first compressor and overdrive start in the chain.
         {
             Prepared p;
-            check (p.proc.apvts.getParameter ("COMP_ADDED") == nullptr && p.proc.apvts.getParameter ("COMP_ADDED_2") != nullptr,
-                   "the compressor's first copy is permanent, later copies can be added");
+            check (p.proc.apvts.getRawParameterValue ("COMP_ADDED")->load() > 0.5f && p.proc.apvts.getRawParameterValue ("COMP_ADDED_2")->load() < 0.5f,
+                   "a new chain has one compressor");
             check (p.proc.apvts.getParameter ("DELAY_TIME") != nullptr && p.proc.apvts.getParameter ("DELAY_TIME_3") != nullptr,
                    "copy 0 keeps the plain parameter ids, copies get a suffix");
-            check (PedalCatalog::addedId (PedalCatalog::makeItem (1, 0)).isEmpty()
+            check (PedalCatalog::addedId (PedalCatalog::makeItem (1, 0)) == "COMP_ADDED"
                        && PedalCatalog::addedId (PedalCatalog::makeItem (1, 1)) == "COMP_ADDED_2"
                        && PedalCatalog::addedId (PedalCatalog::makeItem (5, 0)) == "DELAY_ADDED",
                    "added ids are derived consistently");
@@ -1112,7 +1114,7 @@ namespace
 
             const float driveBefore = p.apvts.getRawParameterValue ("DRIVE")->load();
             check (p.deletePreset (p.getCurrentPresetIndex()), "the current preset can be deleted too");
-            check (p.getCurrentPresetIndex() == -1 && ! p.isPresetModified(), "the setup becomes untitled");
+            check (p.getCurrentPresetIndex() == -1 && p.isPresetModified(), "the setup becomes untitled and can be saved again");
             check (std::abs (p.apvts.getRawParameterValue ("DRIVE")->load() - driveBefore) < 0.01f, "...and keeps its settings");
         }
 
@@ -1815,7 +1817,141 @@ void testMuteAndHistory()
     check (near (get ("DRIVE"), 20.0f) && p.getCurrentPresetIndex() < 0, "a preset load can be undone, name included");
 }
 
-void renderUiSnapshots (const juce::File& dir);   // Tests/UiSnapshots.cpp
+void testGraphsAndTempo()
+{
+    std::printf ("\nRemovable pedals, gate levels, tempo, stars, dropouts, cab curve\n");
+
+    // the first overdrive can leave the chain, and sessions from before that was possible still have it
+    {
+        Prepared prepared;
+        auto& p = prepared.proc;
+        setParam (p, "OD_ADDED", 0.0f);
+        setParam (p, "OD_GAIN", 10.0f);
+        const auto removed = run (p, 30, sineInput (0.05f));
+        Prepared other;
+        setParam (other.proc, "OD_ON", 0.0f);
+        check (differenceRms (removed, run (other.proc, 30, sineInput (0.05f)), 0) < 1.0e-6f, "a removed overdrive does nothing");
+
+        auto state = p.apvts.copyState();
+        for (const auto* id : { "COMP_ADDED", "OD_ADDED", "DELAY_NOTE", "TEMPO" })
+            state.removeChild (state.getChildWithProperty ("id", id), nullptr);
+        juce::MemoryBlock old;
+        juce::AudioProcessor::copyXmlToBinary (*state.createXml(), old);
+        p.setStateInformation (old.getData(), (int) old.getSize());
+        check (p.apvts.getRawParameterValue ("OD_ADDED")->load() > 0.5f && p.apvts.getRawParameterValue ("COMP_ADDED")->load() > 0.5f,
+               "an older session keeps its compressor and overdrive");
+        check (p.isSetupDone(), "...and does not get the first-run setup");
+
+        p.loadPreset (p.presets.indexOf ("Funk Clean"));
+        check (p.apvts.getRawParameterValue ("OD_ADDED")->load() < 0.5f && p.apvts.getRawParameterValue ("COMP_ADDED")->load() > 0.5f && ! p.isPresetModified(),
+               "Funk Clean has no overdrive in its chain");
+    }
+    {
+        TiniAudioProcessor p;
+        check (! p.isSetupDone() && ! p.isPresetModified(), "a fresh start is not set up yet and has nothing to save");
+    }
+
+    // the gate reports the level where it sits in the chain
+    {
+        Prepared prepared;
+        auto& p = prepared.proc;
+        for (const auto* id : { "COMP_ADDED", "OD_ADDED" })
+            setParam (p, id, 0.0f);
+        setParam (p, "GATE_ADDED", 1.0f);
+        setParam (p, "GATE_THRESH", -40.0f);
+        auto levels = [&] (float amplitude)
+        {
+            run (p, 60, sineInput (amplitude));
+            p.gateLevels[0].in = p.gateLevels[0].out = -1.0f;
+            run (p, 2, sineInput (amplitude));
+            return std::pair { p.gateLevels[0].in.load(), p.gateLevels[0].out.load() };
+        };
+        const auto loud = levels (0.25f), quiet = levels (0.001f);
+        check (std::abs (loud.first - 0.25f) < 0.01f && loud.second > 0.2f, "an open gate reports in = out");
+        check (std::abs (quiet.first - 0.001f) < 0.0002f && quiet.second < 0.0003f, "a closed gate reports what it takes away");
+        setParam (p, "GATE_ON", 0.0f);
+        const auto bypassed = levels (0.001f);
+        check (bypassed.first == bypassed.second && bypassed.first > 0.0f, "a bypassed gate still shows its level");
+    }
+
+    // tempo: the host's wins over the tapped one
+    {
+        struct Host : juce::AudioPlayHead
+        {
+            juce::Optional<PositionInfo> getPosition() const override { PositionInfo i; i.setBpm (90.0); return i; }
+        } host;
+        Prepared prepared;
+        auto& p = prepared.proc;
+        const int delay = PedalCatalog::makeItem (5, 0);
+        setParam (p, "TEMPO", 60.0f);
+        setParam (p, "DELAY_TIME", 300.0f);
+        check (std::abs (p.getDelayTimeMs (delay) - 300.0f) < 1.0f, "a free delay uses its Time knob");
+        setParam (p, "DELAY_NOTE", 1.0f);
+        check (std::abs (p.getDelayTimeMs (delay) - 1000.0f) < 1.0f, "a quarter note at 60 BPM is one second");
+        setParam (p, "TEMPO", 40.0f);
+        check (std::abs (p.getDelayTimeMs (delay) - 1500.0f) < 1.0f, "...and slower tempos fit too");
+        p.setPlayHead (&host);
+        run (p, 1, sineInput (0.1f));
+        check (p.isTempoFromHost() && std::abs (p.getDelayTimeMs (delay) - 666.7f) < 1.0f, "inside a DAW the delay follows its tempo");
+        p.setPlayHead (nullptr);
+        run (p, 1, sineInput (0.1f));
+        check (! p.isTempoFromHost(), "...and the tapped tempo is back without it");
+
+        // the long time really plays: an echo 1.5 s after an impulse
+        makeTransparent (p);
+        setParam (p, "DELAY_MIX", 100.0f);
+        setParam (p, "DELAY_FB", 0.0f);
+        addPedal (p, "DELAY");
+        run (p, 20, [] (int, juce::AudioBuffer<float>&) {});
+        auto out = run (p, 160, [] (int b, juce::AudioBuffer<float>& buf) { if (b == 0) { buf.setSample (0, 0, 0.1f); buf.setSample (1, 0, 0.1f); } });
+        out.clear (0, 0, 24000);
+        check (std::abs (peakIndex (out, 0) - 72000) < 100, "an echo of 1500 ms comes after 1500 ms (" + juce::String (peakIndex (out, 0) / 48.0, 1) + ")");
+    }
+
+    // stars
+    {
+        const auto folder = juce::File::createTempFile ("tini_stars");
+        PresetManager m (folder);
+        PresetManager::Preset mine;
+        mine.name = "Mine";
+        m.saveUserPreset (mine);
+        check (m.get (m.listOrder().front()).name == "Mine", "own presets come first");
+        m.setStarred (m.indexOf ("Funk Clean"), true);
+        m.setStarred (m.indexOf ("Mine"), true);
+        m.renameUserPreset (m.indexOf ("Mine"), "Renamed");
+        PresetManager again (folder);
+        check (again.isStarred (again.indexOf ("Funk Clean")) && again.isStarred (again.indexOf ("Renamed")), "stars are kept on disk and follow a rename");
+        check (again.get (again.listOrder()[0]).name == "Funk Clean" && (int) again.listOrder().size() == again.size(), "starred presets lead the list, each listed once");
+        again.deleteUserPreset (again.indexOf ("Renamed"));
+        again.saveUserPreset (mine);
+        check (! again.isStarred (again.indexOf ("Mine")), "a deleted preset takes its star along");
+        folder.deleteRecursively();
+    }
+
+    // dropouts
+    {
+        DropoutWatch w;
+        check (! w.update (7, 0.0) && ! w.update (8, 1000.0) && ! w.update (9, 2000.0), "one or two dropouts say nothing");
+        check (w.update (10, 3000.0), "three within ten seconds warn");
+        check (w.update (10, 15000.0) && ! w.update (10, 40000.0), "the warning goes away after a quiet while");
+        check (! w.update (11, 50000.0) && ! w.update (12, 65000.0) && ! w.update (13, 80000.0), "dropouts far apart do not add up");
+        check (! w.update (0, 81000.0), "a restarted device starts over");
+    }
+
+    // cab curve
+    {
+        auto at = [] (const CabResponse::Curve& c, float hz) { return c[(size_t) juce::roundToInt (CabResponse::unitOf (hz) * (float) (CabResponse::numPoints - 1))]; };
+        const auto cab = CabResponse::ofBuiltInCab();
+        check (at (cab, 2500.0f) > at (cab, 800.0f) + 2.0f && at (cab, 30.0f) < at (cab, 110.0f) - 10.0f && at (cab, 12000.0f) < at (cab, 2500.0f) - 30.0f,
+               "the curve of the built-in cab has its presence bump and roll-offs");
+        juce::AudioBuffer<float> flat (1, 1);
+        flat.setSample (0, 0, 0.3f);
+        const auto line = CabResponse::analyse (flat, 48000.0);
+        check (std::abs (at (line, 50.0f)) < 0.1f && std::abs (at (line, 10000.0f)) < 0.1f, "a single click is a flat line at 0 dB");
+    }
+}
+
+void renderUiSnapshots (const juce::File& dir, const juce::String& part);   // Tests/UiSnapshots.cpp
 
 int main (int argc, char** argv)
 {
@@ -1823,7 +1959,8 @@ int main (int argc, char** argv)
 
     if (argc >= 3 && juce::String (argv[1]) == "--snapshots")
     {
-        renderUiSnapshots (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]));
+        // the two halves do not depend on each other: "graphs" or "rig" runs one of them (each needs its own folder)
+        renderUiSnapshots (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]), argc >= 4 ? argv[3] : "");
         return 0;
     }
 
@@ -1845,6 +1982,7 @@ int main (int argc, char** argv)
     testCapturePedal();
     testNamMetadata();
     testMuteAndHistory();
+    testGraphsAndTempo();
 
     std::printf ("\n%s\n", failures == 0 ? "ALL TESTS PASSED" : "SOME TESTS FAILED");
     return failures == 0 ? 0 : 1;

@@ -212,7 +212,6 @@ private:
 
       title             search  +  folder  hide
       [ pack          v ]       what the list shows: all models, one pack, or a folder
-      path of that folder
       the files ...
 
     The list shows the folder of the loaded file until the pack menu says otherwise, and it stays on the
@@ -229,8 +228,8 @@ class FileBrowserList : public juce::Component,
                         private juce::Timer
 {
 public:
-    static constexpr int rowHeight = 30, titleHeight = 30, packHeight = 32, pathHeight = 24;
-    static constexpr int headerHeight = titleHeight + 6 + packHeight + pathHeight;
+    static constexpr int rowHeight = 30, titleHeight = 30, packHeight = 32;
+    static constexpr int headerHeight = titleHeight + 6 + packHeight + 8;
 
     explicit FileBrowserList (FileLibrary::Kind libraryKind)
         : kind (libraryKind), wildcard (FileLibrary::wildcardFor (libraryKind))
@@ -485,12 +484,6 @@ public:
             g.drawText (FileLibrary::title (kind), titleArea.withTrimmedLeft (4), juce::Justification::centredLeft, true);
         }
 
-        const auto shownFolder = getFolder();
-        g.setColour (Theme::textLo);
-        g.setFont (Theme::ui (12.0f));
-        g.drawText (shownFolder.isDirectory() ? shownFolder.getFullPathName() : juce::String ("No folder yet"),
-                    pathArea.withTrimmedLeft (4), juce::Justification::centredLeft, true);
-
         if (shown.isEmpty())
         {
             auto body = list.getBounds().reduced (4, 8);
@@ -547,7 +540,7 @@ public:
 
         b.removeFromTop (6);
         packButton.setBounds (b.removeFromTop (packHeight));
-        pathArea = b.removeFromTop (pathHeight);
+        b.removeFromTop (8);
 
         list.setBounds (b);
     }
@@ -877,7 +870,7 @@ private:
     juce::File folder, current;
     bool showingAll = false, searching = false;
     IconButton closeSearchButton { "list_search_close", Icons::close(), "Close the search" };
-    juce::Rectangle<int> titleArea, pathArea;
+    juce::Rectangle<int> titleArea;
     std::unique_ptr<juce::FileChooser> fileChooser;
     bool dropHighlight = false;
 

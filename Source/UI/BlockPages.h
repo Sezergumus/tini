@@ -6,6 +6,8 @@
 #include "Widgets.h"
 #include "Panels.h"
 #include "FileBrowser.h"
+#include "NamGuide.h"
+#include "PedalGraphs.h"
 
 //==============================================================================
 /** What a ModelSlot works on: a NAM engine of the processor and how to load / clear it. The amp slot
@@ -221,6 +223,22 @@ public:
         refresh();
     }
 
+    /** Opens the file dialog (the guide that stands in for an empty slot has its own button for it). */
+    void browseFiles() { chooseFile(); }
+
+    /** Loads a model from anywhere: it is copied into the library first, so the list and the arrows find it. */
+    void importAndLoad (const juce::File& file)
+    {
+        const auto imported = FileLibrary::importFile (file, target.kind);
+        loadFile (imported.existsAsFile() ? imported : file);
+    }
+
+    /** True if the library has no model for this slot. */
+    bool isLibraryEmpty() const
+    {
+        return FileLibrary::listTree (FileLibrary::libraryFolder (target.kind), FileLibrary::wildcardFor (target.kind)).isEmpty();
+    }
+
     /** Called from the UI timer: follows the model's loading state. */
     void refresh()
     {
@@ -269,13 +287,9 @@ protected:
 
         fileChooser->launchAsync (flags, [safe = juce::Component::SafePointer<ModelSlot> (this)] (const juce::FileChooser& fc)
         {
-            // a model from anywhere is copied into the library first, so the list and arrows find it
             const auto picked = fc.getResult();
             if (safe != nullptr && picked.existsAsFile())
-            {
-                const auto imported = FileLibrary::importFile (picked, safe->target.kind);
-                safe->loadFile (imported.existsAsFile() ? imported : picked);
-            }
+                safe->importAndLoad (picked);
         });
     }
 
@@ -425,6 +439,10 @@ public:
         levelAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (apvts, "NAM_NORM", levelSwitch);
         addChildComponent (levelSwitch);
 
+        guide.onChoose = [this] { modelSlot.browseFiles(); };
+        guide.onDrop = [this] (const juce::File& file) { modelSlot.importAndLoad (file); };
+        addChildComponent (guide);
+
         modelSlot.onModelPicked = [this] { setAmpType (1); };
         modelSlot.onBrowseToggled = [this] { resized(); refresh(); };
         modelSlot.neighbour = [this] (const juce::File& f, int delta) { return browser.neighbourOf (f, delta); };
@@ -447,17 +465,30 @@ public:
     {
         const bool namMode = processor.apvts.getRawParameterValue ("AMP_TYPE")->load() > 0.5f;
 
-        const bool modeChanged = namMode != laidOutInNamMode;
+        const bool guided = namMode && NamGuide::isNeeded (processor.nam);
+        if (guided && (! laidOutWithGuide || ++libraryTicks >= 60))   // about once a second
+        {
+            libraryTicks = 0;
+            libraryEmpty = modelSlot.isLibraryEmpty();
+        }
+
+        const bool modeChanged = namMode != laidOutInNamMode || guided != laidOutWithGuide;
         laidOutInNamMode = namMode;
+        laidOutWithGuide = guided;
 
         builtInButton.setToggleState (! namMode, juce::dontSendNotification);
         namButton.setToggleState (namMode, juce::dontSendNotification);
         drive.setVisible (! namMode);
-        namIn.setVisible (namMode);
-        levelSwitch.setVisible (namMode);
-        modelSlot.setVisible (namMode);
+        namIn.setVisible (namMode && ! guided);
+        levelSwitch.setVisible (namMode && ! guided);
+        modelSlot.setVisible (namMode && ! guided);
+        guide.setVisible (guided);
+        for (auto* k : { &low, &mid, &high, &master })
+            k->setVisible (! guided);
+        if (guided)
+            guide.refresh (processor.nam);
 
-        const bool showBrowser = namMode && modelSlot.isBrowseOpen();
+        const bool showBrowser = shouldShowBrowser();
         if (browser.isVisible() != showBrowser)
             browser.setVisible (showBrowser);
 
@@ -481,7 +512,7 @@ public:
         g.fillRoundedRectangle (segmentArea.toFloat(), 9.0f);
 
         g.setColour (Theme::divider);
-        for (auto x : dividerX)
+        for (auto x : guide.isVisible() ? std::vector<int>() : dividerX)
             g.fillRect ((float) x, (float) dividerTop, 1.0f, (float) (dividerBottom - dividerTop));
 
         if (levelSwitch.isVisible())
@@ -498,8 +529,7 @@ public:
 
         // the list of models takes the right column while it is open (NAM mode only), the whole height:
         // everything for picking a model is in it, the strip on the left shows what plays
-        const bool namMode = processor.apvts.getRawParameterValue ("AMP_TYPE")->load() > 0.5f;
-        laidOutWithBrowser = namMode && modelSlot.isBrowseOpen();
+        laidOutWithBrowser = shouldShowBrowser();
         if (laidOutWithBrowser)
         {
             browser.setBounds (b.removeFromRight (browserWidth));
@@ -514,6 +544,7 @@ public:
         modelSlot.setBounds (top);
 
         b.removeFromTop (8);
+        guide.setBounds (b.withTrimmedTop (4));
 
         const int w = b.getWidth();
         auto driveSection  = b.removeFromLeft (w * 30 / 100);
@@ -559,12 +590,20 @@ public:
     ModelSlot modelSlot;
     FileBrowserList browser { FileLibrary::Kind::amps };
     ToggleSwitch levelSwitch { Theme::ampColour };
+    NamGuide guide { "amp", "Until then you hear the built-in amp." };
 
 private:
+    /** The list stands next to the knobs. While the guide shows it only helps if there is something in it. */
+    bool shouldShowBrowser() const
+    {
+        return laidOutInNamMode && (laidOutWithGuide ? ! libraryEmpty : modelSlot.isBrowseOpen());
+    }
+
     static constexpr int browserWidth = 300, levelRowHeight = 40;
     juce::File browsedFile;
     bool laidOutWithBrowser = false;
-    bool laidOutInNamMode = false;
+    bool laidOutInNamMode = false, laidOutWithGuide = false, libraryEmpty = false;
+    int libraryTicks = 0;
 
     void setAmpType (int type)
     {
@@ -599,12 +638,27 @@ public:
     PedalPage (int chainItem, TiniAudioProcessor& processor)
         : PedalPage (chainItem, processor.apvts)
     {
+        owner = &processor;
+
+        if (PedalCatalog::typeOf (chainItem) == gateType)
+        {
+            gateView = std::make_unique<GateView> (*processor.apvts.getParameter (PedalCatalog::knobId (chainItem, 0)), tint);
+            addAndMakeVisible (*gateView);
+        }
+        if (PedalCatalog::typeOf (chainItem) == delayType)
+            buildDelay();
+        if (gateView != nullptr || echoView != nullptr)
+            for (auto* k : knobs)
+                k->setMaxDiameter (96);
+
         if (PedalCatalog::typeOf (chainItem) != PedalCatalog::captureType)
+        {
+            refresh();
             return;
+        }
 
         const auto copy = PedalCatalog::copyOf (chainItem);
         auto& engine = processor.pedalNam[(size_t) copy];
-        owner = &processor;
 
         modelSlot = std::make_unique<ModelSlot> (processor,
             ModelTarget { engine,
@@ -627,16 +681,37 @@ public:
         addAndMakeVisible (*browser);
         captureEngine = &engine;
 
+        guide = std::make_unique<NamGuide> ("pedal", "Until then the sound passes through unchanged.");
+        guide->onChoose = [this] { modelSlot->browseFiles(); };
+        guide->onDrop = [this] (const juce::File& file) { modelSlot->importAndLoad (file); };
+        addChildComponent (*guide);
+
         refresh();
     }
 
     /** Called from the UI timer: follows the model's loading state and the list's folder. */
     void refresh()
     {
+        if (gateView != nullptr)
+            refreshGate();
+        if (echoView != nullptr)
+            refreshDelay();
         if (modelSlot == nullptr)
             return;
 
         modelSlot->refresh();
+
+        const bool guided = NamGuide::isNeeded (*captureEngine);
+        if (guided)
+            guide->refresh (*captureEngine);
+        if (guided != guide->isVisible())
+        {
+            guide->setVisible (guided);
+            modelSlot->setVisible (! guided);
+            for (auto* k : knobs)
+                k->setVisible (! guided);
+            resized();
+        }
 
         // the page carries the name of the model, and under it what the model says about itself
         const int copy = PedalCatalog::copyOf (item);
@@ -651,7 +726,7 @@ public:
             repaint();
         }
 
-        const bool showBrowser = modelSlot->isBrowseOpen();
+        const bool showBrowser = modelSlot->isBrowseOpen() || guided;
         if (browser->isVisible() != showBrowser)
             browser->setVisible (showBrowser);
 
@@ -661,6 +736,46 @@ public:
             browser->setCurrentFile (browsedFile);
         }
     }
+
+    //==========================================================================
+    // Delay: the tempo and the note
+
+    /** A tap on the Tap button at `nowMs`: two or more in a row set the tempo. */
+    void tap (double nowMs)
+    {
+        if (! taps.empty() && nowMs - taps.back() > 2000.0)
+            taps.clear();
+        taps.push_back (nowMs);
+        if (taps.size() > 5)
+            taps.erase (taps.begin());
+        if (taps.size() < 2 || taps.back() <= taps.front())
+            return;
+
+        const double beatMs = (taps.back() - taps.front()) / (double) (taps.size() - 1);
+        setValue ("TEMPO", (float) juce::jlimit (40, 240, juce::roundToInt (60000.0 / beatMs)));
+        if (currentNote() == 0)
+            setNote (1);   // tapping a tempo that nothing follows would do nothing
+        refreshDelay();
+    }
+
+    /** 0 = free, 1.. = the notes of DELAY_NOTE. */
+    void setNote (int note)
+    {
+        // going back to free keeps the time that plays now
+        if (note == 0 && currentNote() != 0)
+            setValue (PedalCatalog::knobId (item, 0), owner->getDelayTimeMs (item));
+        setValue (noteId(), (float) note);
+        refreshDelay();
+    }
+
+    int currentNote() const { return juce::roundToInt (owner->apvts.getRawParameterValue (noteId())->load()); }
+
+    GateView* getGateView() { return gateView.get(); }
+    EchoView* getEchoView() { return echoView.get(); }
+    juce::TextButton& getTapButton() { return tapButton; }
+    juce::TextButton* getNoteButton (int note) { return noteButtons[note]; }
+    LabeledKnob* getKnob (int i) { return knobs[i]; }
+    NamGuide* getGuide() { return guide.get(); }
 
     ModelSlot* getModelSlot() { return modelSlot.get(); }
     FileBrowserList* getBrowser() { return browser.get(); }
@@ -712,6 +827,21 @@ public:
         g.drawText (category, chip, juce::Justification::centred, false);
         g.setFont (Theme::ui (13.0f));
 
+        if (gateView != nullptr && bypass.getToggleState())
+        {
+            g.setColour (gateOpen ? Theme::light (tint) : Theme::textLo);
+            g.drawText (gateOpen ? "Open" : "Closed", juce::Rectangle<float> (chip.getRight() + 12.0f, chip.getY(), 80.0f, chip.getHeight()),
+                        juce::Justification::centredLeft, false);
+        }
+
+        if (echoView != nullptr)
+        {
+            g.setColour (juce::Colour (0x3d767680));
+            g.fillRoundedRectangle (noteArea.toFloat(), 9.0f);
+            g.setColour (currentNote() > 0 ? Theme::textHi : Theme::textLo);
+            g.drawText (tempoText, tempoArea, juce::Justification::centredRight, false);
+        }
+
         g.setColour (bypass.getToggleState() ? Theme::textMid : Theme::textLo);
         g.drawText (bypass.getToggleState() ? "On" : "Bypassed",
                     getLocalBounds().removeFromTop (headerHeight).withTrimmedRight (52), juce::Justification::centredRight, false);
@@ -723,15 +853,38 @@ public:
         auto header = b.removeFromTop (headerHeight);
         bypass.setBounds (header.removeFromRight (44).withSizeKeepingCentre (44, 28));
 
+        if (echoView != nullptr)
+        {
+            header.removeFromRight (84);   // "Bypassed"
+            noteArea = header.removeFromRight (noteButtons.size() * 84).withSizeKeepingCentre (noteButtons.size() * 84, 32);
+            auto segments = noteArea;
+            for (auto* b : noteButtons)
+                b->setBounds (segments.removeFromLeft (84));
+            header.removeFromRight (16);
+            if (tapButton.isVisible())
+            {
+                tapButton.setBounds (header.removeFromRight (60).withSizeKeepingCentre (60, 30));
+                header.removeFromRight (12);
+            }
+            tempoArea = header.removeFromRight (150);
+        }
+
+        if (auto* graph = gateView != nullptr ? static_cast<juce::Component*> (gateView.get()) : echoView.get())
+        {
+            graph->setBounds (b.withTrimmedTop (4).withTrimmedBottom (96 + LabeledKnob::textHeight + 12));
+            b.setTop (graph->getBottom() + 12);
+        }
+
         if (modelSlot != nullptr)
         {
             // the list takes the right column under the header, the strip and the knobs the rest
-            if (modelSlot->isBrowseOpen())
+            if (modelSlot->isBrowseOpen() || guide->isVisible())
             {
                 browser->setBounds (b.removeFromRight (300));
                 b.removeFromRight (20);
             }
 
+            guide->setBounds (b.withTrimmedTop (4));
             modelSlot->setBounds (b.removeFromTop (ModelSlot::height));
             b.removeFromTop (8);
         }
@@ -749,7 +902,89 @@ public:
     }
 
 private:
-    static constexpr int headerHeight = 44;
+    static constexpr int headerHeight = 44, gateType = 0, delayType = 5;
+
+    void refreshGate()
+    {
+        auto& levels = owner->gateLevels[(size_t) PedalCatalog::copyOf (item)];
+        const float in = levels.in.exchange (-1.0f), out = levels.out.exchange (-1.0f);
+        gateView->push (in, out, bypass.getToggleState());
+
+        if (gateView->isOpen() != gateOpen)
+        {
+            gateOpen = gateView->isOpen();
+            repaint (getLocalBounds().removeFromTop (headerHeight));
+        }
+    }
+
+    void buildDelay()
+    {
+        echoView = std::make_unique<EchoView> (tint);
+        addAndMakeVisible (*echoView);
+
+        tapButton.setButtonText ("Tap");
+        tapButton.setTooltip ("Tap along with the song to set the tempo");
+        tapButton.getProperties().set ("primary", true);
+        tapButton.setTriggeredOnMouseDown (true);
+        tapButton.onClick = [this] { tap (juce::Time::getMillisecondCounterHiRes()); };
+        addAndMakeVisible (tapButton);
+
+        const auto names = owner->apvts.getParameter (noteId())->getAllValueStrings();
+        for (int i = 0; i < names.size(); ++i)
+        {
+            auto* b = noteButtons.add (new juce::TextButton (names[i]));
+            b->getProperties().set ("segment", true);
+            b->onClick = [this, i] { setNote (i); };
+            addAndMakeVisible (b);
+        }
+
+        // turning the Time knob takes the delay off the tempo
+        knobs[0]->onEdited = [this]
+        {
+            if (currentNote() == 0)
+                return;
+            setValue (PedalCatalog::knobId (item, 0), (float) knobs[0]->slider.getValue());
+            setValue (noteId(), 0.0f);
+        };
+    }
+
+    void refreshDelay()
+    {
+        const int note = currentNote();
+        for (int i = 0; i < noteButtons.size(); ++i)
+            noteButtons[i]->setToggleState (i == note, juce::dontSendNotification);
+
+        const float timeMs = owner->getDelayTimeMs (item);
+        knobs[0]->showValue (timeMs);
+
+        auto value = [this] (int knob) { return owner->apvts.getRawParameterValue (PedalCatalog::knobId (item, knob))->load(); };
+        echoView->setState ({ timeMs, value (1) / 100.0f, value (2) / 100.0f, note > 0 ? 60000.0f / owner->getTempo() : 0.0f,
+                              bypass.getToggleState() });
+
+        const bool host = owner->isTempoFromHost();
+        const auto text = juce::String (juce::roundToInt (owner->getTempo())) + " BPM" + (host ? " from host" : "");
+        if (text != tempoText || tapButton.isVisible() == host)
+        {
+            tempoText = text;
+            tapButton.setVisible (! host);
+            resized();
+        }
+        if (note != shownNote)
+        {
+            shownNote = note;
+            repaint();
+        }
+    }
+
+    juce::String noteId() const { return PedalCatalog::suffixedId ("DELAY_NOTE", PedalCatalog::copyOf (item)); }
+
+    void setValue (const juce::String& id, float value)
+    {
+        auto* param = owner->apvts.getParameter (id);
+        param->beginChangeGesture();
+        param->setValueNotifyingHost (param->convertTo0to1 (value));
+        param->endChangeGesture();
+    }
 
     int item;
     const PedalCatalog::Pedal& info;
@@ -759,8 +994,23 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAttachment;
     juce::OwnedArray<LabeledKnob> knobs;
 
-    // NAM pedal only
     TiniAudioProcessor* owner = nullptr;
+
+    // noise gate only
+    std::unique_ptr<GateView> gateView;
+    bool gateOpen = false;
+
+    // delay only
+    std::unique_ptr<EchoView> echoView;
+    juce::TextButton tapButton;
+    juce::OwnedArray<juce::TextButton> noteButtons;
+    juce::Rectangle<int> noteArea, tempoArea;
+    juce::String tempoText;
+    std::vector<double> taps;
+    int shownNote = -1;
+
+    // NAM pedal only
+    std::unique_ptr<NamGuide> guide;
     std::unique_ptr<ModelSlot> modelSlot;
     std::unique_ptr<FileBrowserList> browser;
     NamEngine* captureEngine = nullptr;
@@ -768,12 +1018,13 @@ private:
 };
 
 //==============================================================================
-/** The cab: the impulse response slot and the two filters around it. */
+/** The cab: the impulse response slot, its frequency curve with the two filters, and their knobs. */
 class CabPage : public juce::Component
 {
 public:
     explicit CabPage (TiniAudioProcessor& p)
         : irSlot (p), processor (p),
+          curve (*p.apvts.getParameter ("CAB_LOWCUT"), *p.apvts.getParameter ("CAB_HIGHCUT"), Theme::cabColour),
           lowCut  ("Low cut",  Theme::cabColour, 0, " Hz"),
           highCut ("High cut", Theme::cabColour, 1, " kHz")
     {
@@ -789,9 +1040,11 @@ public:
                                     return t.containsIgnoreCase ("k") || v < 100.0 ? v * 1000.0 : v;   // "12" means 12 kHz
                                 });
 
-        lowCut.setMaxDiameter (120);
-        highCut.setMaxDiameter (120);
+        lowCut.setMaxDiameter (96);
+        highCut.setMaxDiameter (96);
 
+        addAndMakeVisible (curve);
+        curve.setCab (CabResponse::ofBuiltInCab());
         addAndMakeVisible (irSlot);
         addAndMakeVisible (lowCut);
         addAndMakeVisible (highCut);
@@ -811,6 +1064,13 @@ public:
     void refresh()
     {
         irSlot.refresh();
+
+        if (processor.loadedIrFile != drawnFile)
+        {
+            drawnFile = processor.loadedIrFile;
+            const std::unique_ptr<juce::AudioFormatReader> reader { drawnFile.existsAsFile() ? processor.formatManager.createReaderFor (drawnFile) : nullptr };
+            curve.setCab (reader != nullptr ? CabResponse::ofFile (*reader) : CabResponse::ofBuiltInCab());
+        }
 
         const bool showBrowser = irSlot.isBrowseOpen();
         if (browser.isVisible() != showBrowser)
@@ -837,18 +1097,21 @@ public:
         irSlot.setBounds (b.removeFromTop (IrSlot::height));
         b.removeFromTop (8);
 
-        const int cellW = 200, cellH = juce::jmin (b.getHeight(), 120 + LabeledKnob::textHeight);
-        auto row = b.withSizeKeepingCentre (cellW * 2, cellH);
+        const int cellW = 200;
+        auto row = b.removeFromBottom (96 + LabeledKnob::textHeight).withSizeKeepingCentre (cellW * 2, 96 + LabeledKnob::textHeight);
+        curve.setBounds (b.withTrimmedTop (4).withTrimmedBottom (12));
         lowCut.setBounds (row.removeFromLeft (cellW));
         highCut.setBounds (row);
     }
 
     IrSlot irSlot;
     FileBrowserList browser { FileLibrary::Kind::cabs };
+    CabCurveView& getCurve() { return curve; }
 
 private:
     TiniAudioProcessor& processor;
-    juce::File browsedFile;
+    juce::File browsedFile, drawnFile;
+    CabCurveView curve;
     LabeledKnob lowCut, highCut;
 };
 
@@ -859,7 +1122,7 @@ private:
 class BlockEditor : public juce::Component
 {
 public:
-    enum class Overlay { none, settings, tuner, addPedal };
+    enum class Overlay { none, settings, tuner, addPedal, setup };
 
     explicit BlockEditor (TiniAudioProcessor& p)
         : processor (p), ampPage (p), cabPage (p)
@@ -946,7 +1209,7 @@ public:
             Theme::drawTintedPanel (g, getLocalBounds().toFloat(), blockColour (shown));
         else if (overlayKind == Overlay::addPedal)
             Theme::drawTintedPanel (g, getLocalBounds().toFloat(), Theme::accent);
-        else if (overlayKind == Overlay::tuner)
+        else if (overlayKind == Overlay::tuner || overlayKind == Overlay::setup)
             Theme::drawTintedPanel (g, getLocalBounds().toFloat(), Theme::green);
         else
             Theme::drawPanel (g, getLocalBounds().toFloat());

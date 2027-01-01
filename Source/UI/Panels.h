@@ -40,35 +40,38 @@ inline NamMetadata::Info namPedalInfo (TiniAudioProcessor& p, int copy)
 }
 
 //==============================================================================
-/** Small "x" that removes a pedal from the chain. */
-class RemoveButton : public juce::Button
+/** What the menu of a block can do (see ChainBar::perform). */
+enum class BlockAction { toggle = 1, duplicate, moveLeft, moveRight, resetKnobs, remove };
+
+/** The three dots of a tile: open the block's menu. */
+class TileMenuButton : public juce::Button
 {
 public:
-    RemoveButton() : juce::Button ("remove")
+    TileMenuButton() : juce::Button ("tile_menu")
     {
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
-        setTooltip ("Remove pedal");
+        setTooltip ("More (or right click)");
+        setTriggeredOnMouseDown (true);
     }
+
+    /** The tile behind is filled with the colour (selected). */
+    void setOnColour (bool filled) { if (onColour != filled) { onColour = filled; repaint(); } }
 
     void paintButton (juce::Graphics& g, bool highlighted, bool down) override
     {
-        auto r = getLocalBounds().toFloat().reduced (2.0f);
-
+        const auto r = getLocalBounds().toFloat();
         if (highlighted || down)
         {
-            g.setColour (Theme::danger.withAlpha (down ? 0.30f : 0.18f));
+            g.setColour (juce::Colours::white.withAlpha (onColour ? 0.22f : 0.10f));
             g.fillEllipse (r);
         }
 
-        auto c = r.getCentre();
-        const float k = r.getWidth() * 0.22f;
-        juce::Path x;
-        x.startNewSubPath (c.x - k, c.y - k);  x.lineTo (c.x + k, c.y + k);
-        x.startNewSubPath (c.x + k, c.y - k);  x.lineTo (c.x - k, c.y + k);
-
-        g.setColour (highlighted ? Theme::danger : Theme::textMid);
-        g.strokePath (x, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        Icons::draw (g, Icons::more(), r.withSizeKeepingCentre (16.0f, 16.0f),
+                     onColour ? juce::Colours::white : highlighted ? Theme::textHi : Theme::textLo, 1.5f);
     }
+
+private:
+    bool onColour = false;
 };
 
 //==============================================================================
@@ -158,13 +161,10 @@ public:
             title = block == cabBlock ? "Cab" : "Amp";
         }
 
-        if (isPedal && PedalCatalog::isRemovable (block))
-        {
-            removeButton.onClick = [this] { if (onRemove) onRemove(); };
-            addChildComponent (removeButton);
-        }
+        menuButton.onClick = [this] { if (onMenu) onMenu(); };
+        addAndMakeVisible (menuButton);
 
-        addMouseListener (this, true);   // hover over the dot or the remove button counts as hover over the tile
+        addMouseListener (this, true);   // hover over the dot or the menu button counts as hover over the tile
         setMouseCursor (block == cabBlock ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::DraggingHandCursor);
     }
 
@@ -182,8 +182,7 @@ public:
         if (selected == shouldBeSelected)
             return;
         selected = shouldBeSelected;
-        dot.setOnColour (selected);
-        repaint();
+        updateFill();
     }
 
     /** The value line of the amp and the cab tile (a pedal tile reads its own first knob). */
@@ -213,7 +212,8 @@ public:
         setDetail (text);
     }
 
-    std::function<void()> onRemove;
+    std::function<void()> onMenu;
+    TileMenuButton& getMenuButton() { return menuButton; }
     std::function<void()> onClick;   // set for tiles that handle their own click (the cab)
 
     /** Called from the UI timer so host automation of the bypass state and the knob is reflected too. */
@@ -227,7 +227,7 @@ public:
             return false;
 
         lastActive = now;
-        repaint();
+        updateFill();
         return true;
     }
 
@@ -240,11 +240,10 @@ public:
         juce::Path card;
         card.addRoundedRectangle (r.reduced (1.0f), radius);
 
-        if (selected)
+        if (isFilled())
         {
-            // a widget filled with the block's colour (dimmed while the pedal is bypassed)
-            const auto c = on ? tint : tint.withMultipliedSaturation (0.35f).withMultipliedBrightness (0.55f);
-            g.setGradientFill (Theme::fillGradient (c, r));
+            // a widget filled with the block's colour
+            g.setGradientFill (Theme::fillGradient (tint, r));
             g.fillPath (card);
             g.setColour (juce::Colours::white.withAlpha (0.22f));
             g.drawRoundedRectangle (r.reduced (1.5f), radius, 1.0f);
@@ -258,12 +257,13 @@ public:
             g.setGradientFill (juce::ColourGradient (tint.withAlpha (on ? 0.11f : 0.04f), r.getX(), r.getY(),
                                                      tint.withAlpha (0.0f), r.getX(), r.getBottom(), false));
             g.fillPath (card);
-            g.setColour (juce::Colours::white.withAlpha (0.06f));
-            g.drawRoundedRectangle (r.reduced (1.5f), radius, 1.0f);
+            // a selected pedal that is bypassed only gets the outline: filled would read as on
+            g.setColour (selected ? tint : juce::Colours::white.withAlpha (0.06f));
+            g.drawRoundedRectangle (r.reduced (selected ? 2.0f : 1.5f), radius, selected ? 2.0f : 1.0f);
         }
 
-        const auto titleColour  = selected ? juce::Colours::white : on ? Theme::textHi : Theme::textMid;
-        const auto detailColour = selected ? juce::Colours::white.withAlpha (0.82f) : on ? Theme::textMid : Theme::textLo;
+        const auto titleColour  = isFilled() ? juce::Colours::white : on ? Theme::textHi : Theme::textMid;
+        const auto detailColour = isFilled() ? juce::Colours::white.withAlpha (0.82f) : on ? Theme::textMid : Theme::textLo;
 
         const float inset = textInset();
         g.setColour (titleColour);
@@ -284,7 +284,7 @@ public:
     void resized() override
     {
         dot.setBounds (4, 4, 32, 32);
-        removeButton.setBounds (getWidth() - 30, 6, 24, 24);
+        menuButton.setBounds (getWidth() - 32, 6, 26, 26);
     }
 
     /** The full text, when the tile is too narrow to show it. */
@@ -299,11 +299,20 @@ public:
 
     void mouseUp (const juce::MouseEvent& e) override
     {
-        if (e.originalComponent == this && e.mouseWasClicked() && onClick)
+        if (e.originalComponent == this && e.mouseWasClicked() && ! e.mods.isPopupMenu() && onClick)
             onClick();
     }
 
 private:
+    bool isFilled() const            { return selected && isActive(); }
+
+    void updateFill()
+    {
+        dot.setOnColour (isFilled());
+        menuButton.setOnColour (isFilled());
+        repaint();
+    }
+
     bool isNarrow() const            { return getWidth() < 120; }
     float textInset() const          { return isNarrow() ? 10.0f : 14.0f; }
     float textWidth() const          { return (float) getWidth() - textInset() * 2.0f; }
@@ -320,7 +329,6 @@ private:
             return;
 
         hover = now;
-        removeButton.setVisible (hover && PedalCatalog::isRemovable (block) && isPedalBlock());
         repaint();
     }
 
@@ -336,7 +344,13 @@ private:
         if (value == nullptr)
             return;
 
-        shortDetail = juce::String (value->load(), k.decimals) + k.suffix;
+        shortDetail = Theme::number (value->load(), k.decimals) + k.suffix;
+
+        // a delay that is set to a note says which one
+        if (const auto* option = PedalCatalog::pedalOf (block).optionID)
+            if (auto* p = apvts.getParameter (PedalCatalog::suffixedId (option, PedalCatalog::copyOf (block))); p->getValue() > 0.0f)
+                shortDetail = p->getCurrentValueAsText();
+
         setDetail (Theme::titleCase (k.label) + " " + shortDetail);
     }
 
@@ -347,7 +361,7 @@ private:
     bool selected = false, hover = false, lastActive = true, customDetail = false;
 
     TileDot dot;
-    RemoveButton removeButton;
+    TileMenuButton menuButton;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> activeAttachment;
 };
 
@@ -374,8 +388,7 @@ public:
     /** True if this pedal item (type + copy) is part of the signal chain. */
     static bool isInChain (juce::AudioProcessorValueTreeState& state, int item)
     {
-        const auto added = PedalCatalog::addedId (item);
-        return added.isEmpty() || state.getRawParameterValue (added)->load() > 0.5f;
+        return state.getRawParameterValue (PedalCatalog::addedId (item))->load() > 0.5f;
     }
 
     /** First copy of this pedal type that is not in the chain yet, as an item number; -1 if all are used. */
@@ -400,6 +413,9 @@ public:
 
     /** Called when a block was clicked (pressed and released without dragging it). */
     std::function<void (int)> onItemClicked;
+
+    /** Called when a block was clicked with the right button. */
+    std::function<void (int)> onItemMenu;
 
     /** Recreates the pedals from the current parameter state and the processor's chain order. */
     void rebuild()
@@ -583,6 +599,13 @@ public:
 
         if (auto* comp = findItemComponent (e.originalComponent))
         {
+            if (e.mods.isPopupMenu())
+            {
+                if (onItemMenu)
+                    onItemMenu (comp->getBlock());
+                return;
+            }
+
             pressedItem = comp->getBlock();
             startDrag (*comp, e.getEventRelativeTo (this).getPosition());
         }
@@ -829,7 +852,11 @@ public:
         strip.onOrderChanged = [this] (const std::vector<int>& visible) { applyVisibleOrder (visible); };
         strip.onItemClicked  = [this] (int block) { select (block); };
         addButton.onClick    = [this] { if (onAddRequested) onAddRequested(); };
+        strip.onItemMenu     = [this] (int block) { showMenu (block); };
         cabTile.onClick      = [this] { select (cabBlock); };
+        cabTile.onMenu       = [this] { showMenu (cabBlock); };
+        cabTile.addMouseListener (this, false);   // its right click: mouseDown below
+        strip.getAmpTile().onMenu = [this] { showMenu (PedalCatalog::ampItem); };
 
         rebuild();
         select (PedalCatalog::ampItem);
@@ -855,6 +882,126 @@ public:
 
         if (onSelect)
             onSelect (block);
+    }
+
+    //==========================================================================
+    // The menu of a block
+
+    bool canPerform (int block, BlockAction action) const
+    {
+        const bool isPedal = block != PedalCatalog::ampItem && block != cabBlock;
+        const auto order = strip.getItemOrder();
+
+        switch (action)
+        {
+            case BlockAction::toggle:
+            case BlockAction::remove:     return isPedal;
+            case BlockAction::duplicate:  return isPedal && ChainStrip::firstFreeCopy (apvts, PedalCatalog::typeOf (block)) >= 0;
+            case BlockAction::moveLeft:   return block != cabBlock && ! order.empty() && order.front() != block;
+            case BlockAction::moveRight:  return block != cabBlock && ! order.empty() && order.back() != block;
+            case BlockAction::resetKnobs: return true;
+        }
+        return false;
+    }
+
+    void perform (int block, BlockAction action)
+    {
+        if (! canPerform (block, action))
+            return;
+
+        switch (action)
+        {
+            case BlockAction::toggle:
+                setValue (PedalCatalog::onId (block), apvts.getRawParameterValue (PedalCatalog::onId (block))->load() > 0.5f ? 0.0f : 1.0f);
+                break;
+
+            case BlockAction::duplicate:
+                duplicate (block);
+                break;
+
+            case BlockAction::moveLeft:
+            case BlockAction::moveRight:
+            {
+                auto order = strip.getItemOrder();
+                const auto it = std::find (order.begin(), order.end(), block);
+                std::iter_swap (it, action == BlockAction::moveLeft ? it - 1 : it + 1);
+                applyVisibleOrder (order);
+                rebuild();
+                scrollToSelected();
+                break;
+            }
+
+            case BlockAction::resetKnobs:
+                for (const auto& id : block == PedalCatalog::ampItem ? juce::StringArray { "DRIVE", "LOW", "MID", "HIGH", "MASTER", "NAM_IN" }
+                                    : block == cabBlock              ? juce::StringArray { "CAB_LOWCUT", "CAB_HIGHCUT" }
+                                                                     : PedalCatalog::soundIds (block))
+                    if (auto* param = apvts.getParameter (id))
+                        setValue (id, param->convertFrom0to1 (param->getDefaultValue()));
+                break;
+
+            case BlockAction::remove:
+                setValue (PedalCatalog::addedId (block), 0.0f);
+                if (PedalCatalog::typeOf (block) == PedalCatalog::captureType)   // it lets go of its model
+                    processor.unloadPedalModel (PedalCatalog::copyOf (block));
+                refresh();
+                break;
+        }
+    }
+
+    /** Selects the block and opens its menu under its tile. */
+    void showMenu (int block)
+    {
+        select (block);
+
+        auto* tile = tileOf (block);
+        if (tile == nullptr)
+            return;
+
+        juce::PopupMenu menu;
+        auto add = [&] (BlockAction action, const juce::String& text) { menu.addItem ((int) action, text, canPerform (block, action)); };
+
+        if (block != PedalCatalog::ampItem && block != cabBlock)
+        {
+            add (BlockAction::toggle, tile->isActive() ? "Bypass" : "Turn on");
+            add (BlockAction::duplicate, "Duplicate");
+            menu.addSeparator();
+        }
+        if (block != cabBlock)
+        {
+            add (BlockAction::moveLeft, "Move left");
+            add (BlockAction::moveRight, "Move right");
+        }
+        add (BlockAction::resetKnobs, block == cabBlock ? "Reset filters" : "Reset knobs");
+        if (canPerform (block, BlockAction::remove))
+        {
+            menu.addSeparator();
+            add (BlockAction::remove, "Remove");
+        }
+        Theme::styleMenu (menu, *this);
+
+        menu.showMenuAsync (Theme::menuBelow (*tile), [safe = juce::Component::SafePointer<ChainBar> (this), block] (int choice)
+        {
+            if (safe != nullptr && choice > 0)
+                safe->perform (block, (BlockAction) choice);
+        });
+    }
+
+    BlockTile* tileOf (int block)
+    {
+        if (block == cabBlock)
+            return &cabTile;
+        if (block == PedalCatalog::ampItem)
+            return &strip.getAmpTile();
+        for (auto* tile : strip.pedals)
+            if (tile->getBlock() == block)
+                return tile;
+        return nullptr;
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (e.originalComponent == &cabTile && e.mods.isPopupMenu())
+            showMenu (cabBlock);
     }
 
     /** Called from the UI timer: reflects automation and state changes. */
@@ -909,7 +1056,8 @@ public:
         if (item < 0)
             return;
 
-        setAdded (item, true);
+        setValue (PedalCatalog::onId (item), 1.0f);
+        setValue (PedalCatalog::addedId (item), 1.0f);
         showNewItem (item);
     }
 
@@ -922,7 +1070,8 @@ public:
             return false;
 
         processor.loadPedalModel (PedalCatalog::copyOf (item), model);
-        setAdded (item, true);
+        setValue (PedalCatalog::onId (item), 1.0f);
+        setValue (PedalCatalog::addedId (item), 1.0f);
         showNewItem (item);
         return true;
     }
@@ -944,26 +1093,7 @@ private:
         strip.rebuild();
 
         for (auto* p : strip.pedals)
-        {
-            if (PedalCatalog::isRemovable (p->getItem()))
-            {
-                const int item = p->getItem();
-                p->onRemove = [self = this, item]
-                {
-                    self->setAdded (item, false);
-
-                    // a NAM pedal that leaves the chain lets go of its model
-                    if (PedalCatalog::typeOf (item) == PedalCatalog::captureType)
-                        self->processor.unloadPedalModel (PedalCatalog::copyOf (item));
-
-                    juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<ChainBar> (self)]
-                    {
-                        if (safe != nullptr)
-                            safe->refresh();
-                    });
-                };
-            }
-        }
+            p->onMenu = [this, item = p->getItem()] { showMenu (item); };
 
         strip.layoutItems (juce::jmax (BlockTile::height, getHeight() - 8), viewport.getWidth());
         strip.setSelected (selected);
@@ -997,7 +1127,7 @@ private:
         }
         else
         {
-            amp = "Drive " + juce::String (processor.apvts.getRawParameterValue ("DRIVE")->load(), 0);
+            amp = "Drive " + Theme::number (processor.apvts.getRawParameterValue ("DRIVE")->load(), 0);
         }
 
         strip.getAmpTile().setDetail (amp);
@@ -1031,14 +1161,46 @@ private:
                                                                  : juce::String ("Built-in"));
     }
 
-    void setAdded (int item, bool added)
+    void setValue (const juce::String& id, float value)
     {
-        if (auto* param = apvts.getParameter (PedalCatalog::addedId (item)))
+        if (auto* param = apvts.getParameter (id))
         {
             param->beginChangeGesture();
-            param->setValueNotifyingHost (added ? 1.0f : 0.0f);
+            param->setValueNotifyingHost (param->convertTo0to1 (value));
             param->endChangeGesture();
         }
+    }
+
+    /** Puts a second copy with the same settings (and model) right after the pedal. */
+    void duplicate (int item)
+    {
+        const int copy = ChainStrip::firstFreeCopy (apvts, PedalCatalog::typeOf (item));
+
+        auto from = PedalCatalog::soundIds (item), to = PedalCatalog::soundIds (copy);
+        from.add (PedalCatalog::onId (item));
+        to.add (PedalCatalog::onId (copy));
+        for (int i = 0; i < from.size(); ++i)
+            setValue (to[i], apvts.getRawParameterValue (from[i])->load());
+
+        if (PedalCatalog::typeOf (item) == PedalCatalog::captureType)
+        {
+            const auto model = processor.pedalNam[(size_t) PedalCatalog::copyOf (item)].getFile();
+            if (model.existsAsFile())
+                processor.loadPedalModel (PedalCatalog::copyOf (copy), model);
+            else
+                processor.unloadPedalModel (PedalCatalog::copyOf (copy));
+        }
+
+        const auto old = processor.getChainOrder();
+        std::vector<int> order (old.begin(), old.end());
+        order.erase (std::find (order.begin(), order.end(), copy));
+        order.insert (std::find (order.begin(), order.end(), item) + 1, copy);
+        PedalCatalog::ChainOrder updated {};
+        std::copy (order.begin(), order.end(), updated.begin());
+        processor.setChainOrder (updated);
+
+        setValue (PedalCatalog::addedId (copy), 1.0f);
+        showNewItem (copy);
     }
 
     void showNewItem (int item)

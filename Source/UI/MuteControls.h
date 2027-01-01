@@ -32,11 +32,11 @@ public:
 };
 
 //==============================================================================
-/** Shown over the bottom of the Rig after a muted start, until the output is switched on. */
+/** Shown in the footer next to the mute button after a muted start, until the output is switched on. */
 class MuteBanner : public juce::Component
 {
 public:
-    static constexpr int width = 404, height = 38;
+    static constexpr int width = 204, height = 34;
 
     MuteBanner()
     {
@@ -60,7 +60,7 @@ public:
 
         g.setColour (Theme::textHi);
         g.setFont (Theme::ui (13.0f, true));
-        g.drawText ("Started muted. Check your input, then unmute.", getLocalBounds().withTrimmedLeft (18),
+        g.drawText ("Started muted", getLocalBounds().withTrimmedLeft (18),
                     juce::Justification::centredLeft, false);
     }
 
@@ -71,4 +71,28 @@ public:
 
 private:
     juce::TextButton unmuteButton;
+};
+
+//==============================================================================
+/** Shown in the footer while the sound drops out (standalone): one click goes to the buffer setting. */
+class DropoutButton : public juce::Button
+{
+public:
+    static constexpr int width = 268, height = 34;
+
+    DropoutButton() : juce::Button ("dropouts")
+    {
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+        setTooltip ("The computer does not keep up. A larger buffer gives it more time");
+    }
+
+    void paintButton (juce::Graphics& g, bool highlighted, bool down) override
+    {
+        const auto r = getLocalBounds().toFloat().reduced (0.5f);
+        g.setColour (Theme::ampColour.withAlpha (down ? 0.32f : highlighted ? 0.26f : 0.18f));
+        g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+        g.setColour (Theme::light (Theme::ampColour));
+        g.setFont (Theme::ui (12.5f, true));
+        g.drawText ("Audio is dropping out. Raise the buffer", getLocalBounds(), juce::Justification::centred, false);
+    }
 };

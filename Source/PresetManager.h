@@ -84,6 +84,36 @@ public:
         {
             return a.name.compareNatural (b.name, false) < 0;
         });
+
+        starred.clear();
+        starFile().readLines (starred);
+        starred.removeEmptyStrings();
+    }
+
+    //==========================================================================
+    // Starred presets (factory or user), kept by name in a file of their own next to the presets.
+
+    bool isStarred (int index) const { return starred.contains (get (index).name, true); }
+
+    void setStarred (int index, bool shouldBeStarred)
+    {
+        const auto name = get (index).name;
+        starred.removeString (name, true);
+        if (shouldBeStarred)
+            starred.add (name);
+        writeStars();
+    }
+
+    /** Every preset in the order of the list, which the previous / next arrows follow: the starred ones,
+        then the user's own, then the factory presets. */
+    std::vector<int> listOrder() const
+    {
+        std::vector<int> order;
+        for (int pass = 0; pass < 3; ++pass)
+            for (int i = 0; i < size(); ++i)
+                if (pass == (isStarred (i) ? 0 : i >= getNumFactory() ? 1 : 2))
+                    order.push_back (i);
+        return order;
     }
 
     //==========================================================================
@@ -172,6 +202,13 @@ public:
         if (oldFile != newFile)
             oldFile.deleteFile();
 
+        if (isStarred (index))
+        {
+            starred.removeString (get (index).name, true);
+            starred.add (preset.name);
+            writeStars();
+        }
+
         rescan();
         return juce::Result::ok();
     }
@@ -183,6 +220,8 @@ public:
             return false;
 
         const bool ok = get (index).file.deleteFile();
+        if (ok && isStarred (index))
+            setStarred (index, false);
         rescan();
         return ok;
     }
@@ -243,6 +282,14 @@ public:
     }
 
 private:
+    juce::File starFile() const { return userFolder.getChildFile ("starred.txt"); }
+
+    void writeStars() const
+    {
+        if (userFolder.createDirectory())
+            starFile().replaceWithText (starred.joinIntoString ("\n"));
+    }
+
     //==========================================================================
     static bool writeFile (const Preset& preset, const juce::File& file)
     {
@@ -314,9 +361,13 @@ private:
         {
             items.push_back (item);
 
-            if (item != PedalCatalog::ampItem && PedalCatalog::isRemovable (item))
+            if (item != PedalCatalog::ampItem)
                 preset.values[PedalCatalog::addedId (item)] = 1.0f;
         }
+
+        for (int type = 0; type < PedalCatalog::count; ++type)
+            if (PedalCatalog::all()[(size_t) type].startsInChain && std::find (items.begin(), items.end(), type) == items.end())
+                preset.values[PedalCatalog::addedId (type)] = 0.0f;
 
         // what is not listed is parked: pedal types that are new since the first version go right
         // before the amp, everything else at the end
@@ -347,7 +398,6 @@ private:
 
         list.push_back (factory ("Clean Sparkle", { comp, amp, chorus, reverb },
         {
-            { "OD_ON", 0.0f },
             { "COMP_SUST", 35.0f }, { "COMP_ATT", 25.0f }, { "COMP_MIX", 70.0f }, { "COMP_LVL", 1.0f },
             { "DRIVE", 15.0f }, { "LOW", 5.0f }, { "MID", 4.5f }, { "HIGH", 6.5f }, { "MASTER", 5.0f },
             { "CHORUS_RATE", 0.9f }, { "CHORUS_DEPTH", 35.0f }, { "CHORUS_MIX", 40.0f },
@@ -356,7 +406,6 @@ private:
 
         list.push_back (factory ("Funk Clean", { comp, amp },
         {
-            { "OD_ON", 0.0f },
             { "COMP_SUST", 65.0f }, { "COMP_ATT", 6.0f }, { "COMP_MIX", 100.0f }, { "COMP_LVL", 2.0f },
             { "DRIVE", 22.0f }, { "LOW", 4.0f }, { "MID", 6.0f }, { "HIGH", 7.0f }, { "MASTER", 5.0f },
             { "CAB_LOWCUT", 90.0f },
@@ -364,7 +413,6 @@ private:
 
         list.push_back (factory ("Warm Crunch", { gate, od, amp, delay },
         {
-            { "COMP_ON", 0.0f },
             { "GATE_THRESH", -58.0f }, { "GATE_REL", 150.0f },
             { "OD_GAIN", 3.5f }, { "OD_TONE", 5.5f }, { "OD_LVL", 5.0f },
             { "DRIVE", 42.0f }, { "LOW", 6.0f }, { "MID", 5.5f }, { "HIGH", 5.0f }, { "MASTER", 5.0f },
@@ -384,7 +432,6 @@ private:
 
         list.push_back (factory ("High Gain Rhythm", { gate, boost, od, amp },
         {
-            { "COMP_ON", 0.0f },
             { "GATE_THRESH", -48.0f }, { "GATE_REL", 80.0f },
             { "BOOST_GAIN", 10.0f },
             { "OD_GAIN", 7.0f }, { "OD_TONE", 5.0f }, { "OD_LVL", 4.0f },
@@ -394,7 +441,6 @@ private:
 
         list.push_back (factory ("Ambient Wash", { comp, amp, chorus, delay, reverb },
         {
-            { "OD_ON", 0.0f },
             { "COMP_SUST", 60.0f }, { "COMP_ATT", 30.0f }, { "COMP_MIX", 100.0f },
             { "DRIVE", 20.0f }, { "LOW", 5.0f }, { "MID", 4.0f }, { "HIGH", 6.0f }, { "MASTER", 5.0f },
             { "CHORUS_RATE", 0.6f }, { "CHORUS_DEPTH", 55.0f }, { "CHORUS_MIX", 45.0f },
@@ -407,4 +453,5 @@ private:
 
     juce::File userFolder;
     std::vector<Preset> factoryPresets, userPresets;
+    juce::StringArray starred;
 };

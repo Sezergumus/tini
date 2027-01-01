@@ -59,6 +59,23 @@ public:
     std::atomic<float> inputPeak{ 0.0f };
     std::atomic<float> outputPeak{ 0.0f };
 
+    /** Block peaks (linear) going into and out of a noise gate, measured where the gate sits in the chain. The
+        UI reads them with exchange(-1); -1 means no block came since. A bypassed gate reports in = out. */
+    struct GateLevels { std::atomic<float> in { -1.0f }, out { -1.0f }; };
+    std::array<GateLevels, PedalCatalog::maxCopies> gateLevels;
+
+    //==============================================================================
+    // Tempo for the delay: the host's if it has one, otherwise the TEMPO parameter (set by tapping).
+    bool isTempoFromHost() const { return hostBpm.load() > 0.0f; }
+    float getTempo() const { return isTempoFromHost() ? hostBpm.load() : tempoParam->load(); }
+
+    /** Length of each choice of DELAY_NOTE in quarter notes; 0 = free, the Time knob decides. */
+    static constexpr std::array<float, 4> noteBeats { 0.0f, 1.0f, 0.75f, 0.5f };
+    static constexpr float minDelayMs = 40.0f, maxDelayMs = 2000.0f;
+
+    /** The delay time that plays on a delay pedal (chain item), with the note and the tempo worked out. */
+    float getDelayTimeMs(int item) const;
+
     void loadImpulseResponse(const juce::File& file);
 
     /** Goes back to the generated guitar cab (DefaultCab.h); `loadedIrFile` becomes empty. */
@@ -88,6 +105,10 @@ public:
 
     /** Whether the standalone starts with the output muted. A setting of the session, on at first. */
     bool getStartMuted() const { return startMuted.load(); }
+
+    /** Whether the three setup steps of the first start were finished or skipped. */
+    bool isSetupDone() const { return setupDone.load(); }
+    void setSetupDone(bool done) { setupDone.store(done); }
     void setStartMuted(bool on) { startMuted.store(on); }
 
     /** Reference pitch of the tuner (A4, 415..466 Hz). A setting of the session, not part of a preset. */
@@ -164,7 +185,8 @@ private:
     struct PedalParams
     {
         std::atomic<float>* on = nullptr;
-        std::atomic<float>* added = nullptr;               // nullptr = permanent
+        std::atomic<float>* added = nullptr;
+        std::atomic<float>* option = nullptr;              // nullptr = the pedal has none
         std::array<std::atomic<float>*, 4> knob {};
         float value (int i) const { return knob[(size_t) i]->load(); }
     };
@@ -174,6 +196,8 @@ private:
     std::atomic<float>* namInParam = nullptr;
     std::atomic<float>* namOutParam = nullptr;
     std::atomic<float>* namNormParam = nullptr;
+    std::atomic<float>* tempoParam = nullptr;
+    std::atomic<float> hostBpm { 0.0f };           // 0 = the host gives no tempo
     std::atomic<float>* inGainParam = nullptr;
     std::atomic<float>* outGainParam = nullptr;
     float lastInGain = 1.0f, lastOutGain = 1.0f;   // linear gains of the previous block (audio thread)
@@ -181,7 +205,7 @@ private:
     SetupHistory::Setup captureSetup();
     void applySetup(const SetupHistory::Setup& setup);
 
-    std::atomic<bool> outputMuted { false }, startMuted { true };
+    std::atomic<bool> outputMuted { false }, startMuted { true }, setupDone { false };
     float muteGain = 1.0f;   // where the mute fade is (audio thread)
 
     std::atomic<float> tunerReferenceHz{ 440.0f };

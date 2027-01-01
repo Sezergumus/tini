@@ -72,14 +72,25 @@ public:
         slider.setRotaryParameters (juce::MathConstants<float>::pi * 1.2f,
                                     juce::MathConstants<float>::pi * 2.8f, true);
         slider.setColour (juce::Slider::rotarySliderFillColourId, colour);
-        slider.onValueChange = [this] { updateCaption(); };
+        slider.onValueChange = [this]
+        {
+            updateCaption();
+            if (dragging && onEdited)
+                onEdited();
+        };
+        slider.onDragStart = [this] { dragging = true; };   // (the wheel and a double click count as drags too)
+        slider.onDragEnd   = [this] { dragging = false; };
         addAndMakeVisible (slider);
 
         caption.onTextChange = [this]
         {
             const auto text = caption.getText();
             if (text.containsAnyOf ("0123456789"))
+            {
                 slider.setValue (parse ? parse (text) : text.getDoubleValue(), juce::sendNotificationSync);
+                if (onEdited)
+                    onEdited();
+            }
             updateCaption();
         };
         caption.onEditorHide = [this] { updateCaption(); };
@@ -99,6 +110,18 @@ public:
     {
         format = std::move (formatter);
         parse = std::move (parser);
+        updateCaption();
+    }
+
+    /** Called after the user changed the value (not for automation, presets or undo). */
+    std::function<void()> onEdited;
+
+    /** Shows a value that does not come from the parameter (a delay time worked out from the tempo). */
+    void showValue (double value)
+    {
+        if (dragging || caption.isBeingEdited() || slider.getValue() == value)
+            return;
+        slider.setValue (value, juce::dontSendNotification);
         updateCaption();
     }
 
@@ -126,7 +149,7 @@ public:
 
     juce::String getValueText() const
     {
-        return format ? format (slider.getValue()) : juce::String (slider.getValue(), decimalPlaces) + unit;
+        return format ? format (slider.getValue()) : Theme::number (slider.getValue(), decimalPlaces) + unit;
     }
 
     juce::Slider slider;
@@ -141,6 +164,7 @@ private:
     juce::String name, unit;
     int decimalPlaces;
     int maxDiameter = 96;
+    bool dragging = false;
     juce::Colour tint;
     std::function<juce::String (double)> format;
     std::function<double (const juce::String&)> parse;
@@ -324,6 +348,9 @@ public:
         const auto area = contentArea();
         return juce::roundToInt (area.getY() + (area.getHeight() - marksHeight) * 0.5f);
     }
+
+    /** The held peak (dB). */
+    float getPeakDb() const { return peak; }
 
     /** True while the meter shows a level that is at or very near full scale. */
     bool isClipping() const { return peak > -1.0f; }

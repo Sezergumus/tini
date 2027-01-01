@@ -25,6 +25,10 @@ public:
             startMutedSwitch.setToggleState (processor.getStartMuted(), juce::dontSendNotification);
             startMutedSwitch.onClick = [this] { processor.setStartMuted (startMutedSwitch.getToggleState()); };
             addAndMakeVisible (startMutedSwitch);
+
+            setupButton.setButtonText ("Run setup again");
+            setupButton.onClick = [this] { if (onRunSetup) onRunSetup(); };
+            addAndMakeVisible (setupButton);
         }
 
         referenceSlider.setSliderStyle (juce::Slider::LinearHorizontal);
@@ -50,6 +54,10 @@ public:
 
     /** Called when the Done button was pressed; MainView closes the page. */
     std::function<void()> onClose;
+
+    /** Called when the setup steps of the first start were asked for. */
+    std::function<void()> onRunSetup;
+    juce::TextButton& getSetupButton() { return setupButton; }
 
     juce::TextButton& getDoneButton() { return doneButton; }
 
@@ -141,7 +149,9 @@ public:
             startMutedSwitch.setBounds (row.removeFromRight (44));
             startMutedLabel = row;
             startMutedHint = right.removeFromTop (18);
-            right.removeFromTop (28);
+            right.removeFromTop (10);
+            setupButton.setBounds (right.removeFromTop (30).removeFromLeft (130));
+            right.removeFromTop (20);
         }
 
         tunerHeading = right.removeFromTop (24);
@@ -174,7 +184,7 @@ private:
     std::unique_ptr<AudioPanel> audioPanel;
     ToggleSwitch startMutedSwitch;
     juce::Slider referenceSlider;
-    juce::TextButton doneButton;
+    juce::TextButton doneButton, setupButton;
 
     juce::Rectangle<int> titleArea, audioHeading, audioInfoArea, audioNote, tunerHeading, referenceLabel, aboutHeading,
                          startupHeading, startMutedLabel, startMutedHint;

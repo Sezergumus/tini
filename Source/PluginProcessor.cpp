@@ -37,6 +37,7 @@ TiniAudioProcessor::TiniAudioProcessor()
     namInParam   = apvts.getRawParameterValue("NAM_IN");
     namOutParam  = apvts.getRawParameterValue("NAM_OUT");
     namNormParam = apvts.getRawParameterValue("NAM_NORM");
+    tempoParam   = apvts.getRawParameterValue("TEMPO");
     inGainParam  = apvts.getRawParameterValue("IN_GAIN");
     outGainParam = apvts.getRawParameterValue("OUT_GAIN");
 
@@ -48,8 +49,9 @@ TiniAudioProcessor::TiniAudioProcessor()
         auto& cache = pedalParams[(size_t) item];
         cache.on = apvts.getRawParameterValue(PedalCatalog::onId(item));
 
-        const auto added = PedalCatalog::addedId(item);
-        cache.added = added.isNotEmpty() ? apvts.getRawParameterValue(added) : nullptr;
+        cache.added = apvts.getRawParameterValue(PedalCatalog::addedId(item));
+        if (const auto* option = PedalCatalog::pedalOf(item).optionID)
+            cache.option = apvts.getRawParameterValue(PedalCatalog::suffixedId(option, PedalCatalog::copyOf(item)));
 
         const auto& knobs = PedalCatalog::pedalOf(item).knobs;
         for (size_t k = 0; k < knobs.size(); ++k)
@@ -221,6 +223,14 @@ void TiniAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     for (auto i = totalNumInputChannels; i < totalNumOutputChannels; ++i)
         buffer.clear (i, 0, buffer.getNumSamples());
 
+    {
+        float bpm = 0.0f;
+        if (auto* playHead = getPlayHead())
+            if (const auto position = playHead->getPosition())
+                bpm = (float) position->getBpm().orFallback(0.0);
+        hostBpm.store(bpm, std::memory_order_relaxed);
+    }
+
     // Input gain comes first, so the input meter and the tuner see what really reaches the chain.
     // The gain is ramped over the block to avoid zipper noise while the slider moves.
     {
@@ -250,9 +260,22 @@ void TiniAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     for (int item : audioOrder)
     {
         if (PedalCatalog::isAmp(item))
+        {
             processAmp(buffer, context);
-        else if (isPedalActive(item))
+            continue;
+        }
+
+        // a gate shows its level even while it is bypassed
+        const bool measured = PedalCatalog::typeOf(item) == 0 && pedalParams[(size_t) item].added->load() > 0.5f;
+        auto& levels = gateLevels[(size_t) (measured ? PedalCatalog::copyOf(item) : 0)];
+        if (measured)
+            storePeakMax(levels.in, buffer.getMagnitude(0, buffer.getNumSamples()));
+
+        if (isPedalActive(item))
             processPedal(item, buffer, context);
+
+        if (measured)
+            storePeakMax(levels.out, buffer.getMagnitude(0, buffer.getNumSamples()));
     }
 
 	auto currentMaster = apvts.getRawParameterValue("MASTER")->load();
@@ -288,7 +311,14 @@ void TiniAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
 bool TiniAudioProcessor::isPedalActive (int item) const
 {
     const auto& cache = pedalParams[(size_t) item];
-    return cache.on->load() > 0.5f && (cache.added == nullptr || cache.added->load() > 0.5f);
+    return cache.on->load() > 0.5f && cache.added->load() > 0.5f;
+}
+
+float TiniAudioProcessor::getDelayTimeMs (int item) const
+{
+    const auto& params = pedalParams[(size_t) item];
+    const float beats = noteBeats[(size_t) juce::jlimit(0, (int) noteBeats.size() - 1, juce::roundToInt(params.option->load()))];
+    return beats > 0.0f ? juce::jlimit(minDelayMs, maxDelayMs, 60000.0f / getTempo() * beats) : params.value(0);
 }
 
 void TiniAudioProcessor::processPedal (int item, juce::AudioBuffer<float>& buffer,
@@ -358,7 +388,7 @@ void TiniAudioProcessor::processPedal (int item, juce::AudioBuffer<float>& buffe
         break;
 
     case 5: // Delay
-        delayFx[c].setParameters(params.value(0), params.value(1) / 100.0f, params.value(2) / 100.0f);
+        delayFx[c].setParameters(getDelayTimeMs(item), params.value(1) / 100.0f, params.value(2) / 100.0f);
         delayFx[c].process(buffer);
         break;
 
@@ -691,8 +721,9 @@ int TiniAudioProcessor::getCurrentPresetIndex() const
 bool TiniAudioProcessor::isPresetModified() const
 {
     const int index = getCurrentPresetIndex();
-    if (index < 0)
-        return false;
+    if (index < 0)   // untitled: a fresh start has nothing worth saving yet
+        return loadedIrFile != juce::File() || nam.getFile() != juce::File()
+            || ! PresetManager::matches (presets.get (0), apvts, getChainOrder());
 
     return ! PresetManager::matches (presets.get (index), apvts, getChainOrder());
 }
@@ -722,6 +753,7 @@ void TiniAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.setProperty("tunerRef", getTunerReferenceHz(), nullptr);
     state.setProperty("tunerMuteOn", getTunerMuteDefault(), nullptr);
     state.setProperty("startMuted", getStartMuted(), nullptr);
+    state.setProperty("setupDone", isSetupDone(), nullptr);
 
     if (auto xml = state.createXml())
         copyXmlToBinary(*xml, destData);
@@ -735,6 +767,12 @@ void TiniAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
         return;
 
     auto state = juce::ValueTree::fromXml(*xml);
+
+    // The first compressor and overdrive could not be removed once: sessions from then have them in the chain.
+    for (const auto* id : { "COMP_ADDED", "OD_ADDED" })
+        if (! state.getChildWithProperty("id", id).isValid())
+            state.appendChild({ "PARAM", { { "id", id }, { "value", 1.0f } } }, nullptr);
+
     apvts.replaceState(state);
 
     // Pedal / amp order (older sessions have none: keep the default)
@@ -749,6 +787,7 @@ void TiniAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
     setTunerMuteDefault(state.hasProperty("tunerMuteOn") ? (bool) state.getProperty("tunerMuteOn") : true);
 
     setStartMuted((bool) state.getProperty("startMuted", true));
+    setSetupDone((bool) state.getProperty("setupDone", true));   // whoever has a session from before is set up
     if (wrapperType == wrapperType_Standalone && ! getStartMuted())
         setOutputMuted(false);
 
@@ -808,8 +847,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout TiniAudioProcessor::createPa
 
     // Pedals. Every built-in pedal type exists maxCopies times, the NAM pedal namCopies times; copy 0
     // keeps the plain ids, the others get a "_2", "_3" suffix (see PedalCatalog::suffixedId). *_ADDED
-    // says whether a copy is in the chain (set from the UI); copy 0 of the compressor and overdrive is
-    // permanent and has no such switch.
+    // says whether a copy is in the chain (set from the UI); a new chain starts with the first compressor
+    // and overdrive in it.
     for (int copy = 0; copy < PedalCatalog::namCopies; ++copy)
     {
         auto id   = [copy](const juce::String& base) { return PedalCatalog::suffixedId(base, copy); };
@@ -820,12 +859,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout TiniAudioProcessor::createPa
             params.push_back(std::make_unique<juce::AudioParameterFloat>(id(base), name(n),
                 juce::NormalisableRange<float>(lo, hi, 0.0f, skew), def));
         };
-        auto addSwitches = [&](const juce::String& base, const juce::String& n, bool permanentFirstCopy)
+        auto addSwitches = [&](const juce::String& base, const juce::String& n, bool startsInChain)
         {
-            if (! (permanentFirstCopy && copy == 0))
-                params.push_back(std::make_unique<juce::AudioParameterBool>(
-                    juce::ParameterID(id(base + "_ADDED"), 1), name(n) + " In Chain", false,
-                    juce::AudioParameterBoolAttributes().withAutomatable(false)));
+            params.push_back(std::make_unique<juce::AudioParameterBool>(
+                juce::ParameterID(id(base + "_ADDED"), 1), name(n) + " In Chain", startsInChain && copy == 0,
+                juce::AudioParameterBoolAttributes().withAutomatable(false)));
             params.push_back(std::make_unique<juce::AudioParameterBool>(id(base + "_ON"), name(n) + " On", true));
         };
 
@@ -855,7 +893,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout TiniAudioProcessor::createPa
             addFloat("CHORUS_MIX", "Chorus Mix", 0.0f, 100.0f, 50.0f);
 
             addSwitches("DELAY", "Delay", false);
-            addFloat("DELAY_TIME", "Delay Time", 40.0f, 1000.0f, 380.0f, 0.6f);
+            addFloat("DELAY_TIME", "Delay Time", minDelayMs, maxDelayMs, 380.0f, 0.5f);
+            params.push_back(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID(id("DELAY_NOTE"), 1),
+                name("Delay Note"), juce::StringArray { "Free", "1/4", "1/8 dotted", "1/8" }, 0));
             addFloat("DELAY_FB", "Delay Feedback", 0.0f, 90.0f, 35.0f);
             addFloat("DELAY_MIX", "Delay Mix", 0.0f, 100.0f, 30.0f);
 
@@ -870,6 +910,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout TiniAudioProcessor::createPa
         addFloat("CAP_OUT", "NAM Pedal Output", -24.0f, 24.0f, 0.0f);
         addFloat("CAP_MIX", "NAM Pedal Mix", 0.0f, 100.0f, 100.0f);
     }
+
+    // Used by delays that are set to a note when the host gives no tempo
+    params.push_back(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID("TEMPO", 1), "Tempo",
+        juce::NormalisableRange<float>(40.0f, 240.0f, 1.0f), 120.0f));
 
     // Cab filters (defaults are fully open, i.e. transparent)
     params.push_back(std::make_unique<juce::AudioParameterFloat>("CAB_LOWCUT", "Cab Low Cut",

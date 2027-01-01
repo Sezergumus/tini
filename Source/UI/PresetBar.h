@@ -208,6 +208,8 @@ class PresetBar : public juce::Component
 public:
     static constexpr int width = 460, height = 30;      // the arrows and the name sit in the middle,
     static constexpr int navWidth = 300;                // Save appears to the right of them
+    static constexpr int shortNavWidth = 220;           // most names fit in this: the arrows stay close to them
+    static constexpr int saveRight = (width + navWidth) / 2 + 10 + 64;   // as far right as Save can reach
 
     explicit PresetBar (TiniAudioProcessor& p)
         : processor (p), prevButton (false), nextButton (true)
@@ -236,8 +238,15 @@ public:
         if (index >= 0)
             name = processor.presets.get (index).name;
 
-        const bool modified = index < 0 || processor.isPresetModified();
+        const bool modified = processor.isPresetModified();
         nameButton.setContent (name, index >= 0 && modified);
+
+        const bool nowLong = Theme::ui (14.0f, true).getStringWidthFloat (name) > (float) (shortNavWidth - 68 - 20);
+        if (nowLong != longName)
+        {
+            longName = nowLong;
+            resized();
+        }
 
         if (savedFrames > 0)
         {
@@ -254,17 +263,18 @@ public:
         }
     }
 
-    /** Loads the preset `delta` places away (wrapping around). */
+    /** Loads the preset `delta` places away in the list (wrapping around). */
     void step (int delta)
     {
-        const int n = processor.presets.size();
+        const auto order = processor.presets.listOrder();
+        const int n = (int) order.size();
         if (n == 0)
             return;
 
-        const int current = processor.getCurrentPresetIndex();
-        const int target = current < 0 ? (delta > 0 ? 0 : n - 1)
-                                       : (current + delta + n) % n;
-        select (target);
+        const auto current = std::find (order.begin(), order.end(), processor.getCurrentPresetIndex());
+        const int target = current == order.end() ? (delta > 0 ? 0 : n - 1)
+                                                  : ((int) (current - order.begin()) + delta + n) % n;
+        select (order[(size_t) target]);
     }
 
     void select (int index)
@@ -281,6 +291,7 @@ public:
             return;
 
         auto panel = std::make_unique<PresetListPanel> (processor);
+        auto* panelPtr = panel.get();
         panel->onPicked  = [safe = juce::Component::SafePointer<PresetBar> (this)] (int index) { if (safe != nullptr) safe->select (index); };
         panel->onChanged = [safe = juce::Component::SafePointer<PresetBar> (this)] { if (safe != nullptr) safe->refresh(); };
 
@@ -288,6 +299,12 @@ public:
                                                             parent->getLocalArea (this, nameButton.getBounds()),
                                                             parent);
         box.setArrowSize (10.0f);
+
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<PresetListPanel> (panelPtr)]
+        {
+            if (safe != nullptr)
+                safe->getSearchBox().grabKeyboardFocus();
+        });
     }
 
     /** Opens the "save preset" call-out below the SAVE button. */
@@ -332,7 +349,7 @@ public:
     void resized() override
     {
         auto b = getLocalBounds();
-        auto nav = b.withSizeKeepingCentre (navWidth, b.getHeight());
+        auto nav = b.withSizeKeepingCentre (longName ? navWidth : shortNavWidth, b.getHeight());
 
         saveButton.setBounds (juce::Rectangle<int> (64, b.getHeight()).withX (nav.getRight() + 10));
 
@@ -354,4 +371,5 @@ private:
     PresetNameButton nameButton;
     juce::TextButton saveButton;
     int savedFrames = 0;
+    bool longName = false;
 };

@@ -70,9 +70,218 @@ namespace
     }
 }
 
-void renderUiSnapshots (const juce::File& dir)
+/** The block menu, the gate / delay / cab graphs, the guide of an empty NAM slot and the first-run setup. Has a
+    processor and an empty library of its own. */
+static void checkGraphsAndGuides (const juce::File& dir)
+{
+    FileLibrary::rootOverride() = dir.getChildFile ("empty_library_tmp");
+    FileLibrary::rootOverride().deleteRecursively();
+
+    TiniAudioProcessor p;
+    p.presets.setUserFolder (dir.getChildFile ("no_presets_tmp"));
+    p.setRateAndBufferSizeDetails (48000.0, 512);
+    p.prepareToPlay (48000.0, 512);
+    std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
+    auto* view = findFirst<MainView> (*editor);
+    auto wait = [] (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); };
+    auto get = [&] (const juce::String& id) { return p.apvts.getRawParameterValue (id)->load(); };
+    auto shot = [&] (const char* name) { save (*editor, dir.getChildFile (name)); };
+
+    wait (200);
+    auto& bar = view->getChain();
+    auto& blocks = view->getBlocks();
+    auto& presetBar = *findFirst<PresetBar> (*editor);
+    constexpr int gate = 0, comp = 1, od = 3, delay = 5;
+
+    report (! presetBar.getSaveButton().isVisible(), "a fresh start offers nothing to save");
+
+    // block menu
+    bar.select (od);
+    bar.perform (od, BlockAction::toggle);
+    wait (100);
+    report (get ("OD_ON") < 0.5f, "Bypass in the menu turns the pedal off");
+    report (presetBar.getSaveButton().isVisible(), "...and now there is something to save");
+    shot ("new_bypassed_selected.png");
+    bar.perform (od, BlockAction::toggle);
+
+    setParam (p, "OD_GAIN", 8.0f);
+    bar.perform (od, BlockAction::duplicate);
+    const int od2 = PedalCatalog::makeItem (od, 1);
+    auto order = bar.getStrip().getItemOrder();
+    report (order == std::vector<int> ({ comp, od, od2, PedalCatalog::ampItem }) && bar.getSelected() == od2
+                && std::abs (get ("OD_GAIN_2") - 8.0f) < 0.01f, "Duplicate puts a copy with the same settings right after the pedal");
+    bar.perform (od2, BlockAction::moveRight);
+    order = bar.getStrip().getItemOrder();
+    report (order.back() == od2 && ! bar.canPerform (od2, BlockAction::moveRight), "Move right swaps with the next block and stops at the end");
+    bar.perform (od2, BlockAction::resetKnobs);
+    report (std::abs (get ("OD_GAIN_2") - 3.0f) < 0.01f && std::abs (get ("OD_GAIN") - 8.0f) < 0.01f, "Reset knobs only touches its own copy");
+    bar.perform (od2, BlockAction::remove);
+    bar.perform (od, BlockAction::remove);
+    bar.perform (comp, BlockAction::remove);
+    report (bar.getStrip().getItemOrder() == std::vector<int> ({ PedalCatalog::ampItem }) && bar.getSelected() == PedalCatalog::ampItem,
+            "every pedal can be removed, the first compressor and overdrive too");
+    shot ("new_chain_empty.png");
+    report (! bar.canPerform (PedalCatalog::ampItem, BlockAction::remove) && ! bar.canPerform (cabBlock, BlockAction::moveLeft),
+            "the amp cannot be removed, the cab cannot be moved");
+    bar.showMenu (PedalCatalog::ampItem);
+    report (juce::PopupMenu::dismissAllActiveMenus(), "the menu of a block opens");   // (at once: without the focus it closes by itself)
+    wait (100);
+    // gate: bursts of a note over a little noise
+    bar.addPedal (gate);
+    setParam (p, "GATE_THRESH", -45.0f);
+    juce::Random random (1);
+    juce::MidiBuffer midi;
+    for (int i = 0; i < 260; ++i)
+    {
+        juce::AudioBuffer<float> buf (2, 512);
+        const float note = 0.4f * std::exp (-(float) (i % 60) * 0.14f);
+        for (int s = 0; s < 512; ++s)
+        {
+            const float v = note * std::sin ((float) s * 0.05f) + 0.0008f * (random.nextFloat() * 2.0f - 1.0f);
+            buf.setSample (0, s, v);
+            buf.setSample (1, s, v);
+        }
+        p.processBlock (buf, midi);
+        wait (10);
+    }
+    auto* page = blocks.getPedalPage();
+    auto* gateView = page != nullptr ? page->getGateView() : nullptr;
+    report (gateView != nullptr, "the gate page shows the signal");
+    shot ("new_gate.png");
+    if (gateView != nullptr)
+    {
+        const auto source = juce::Desktop::getInstance().getMainMouseSource();
+        const auto now = juce::Time::getCurrentTime();
+        const juce::Point<float> to (100.0f, gateView->yOf (-30.0f));
+        const juce::MouseEvent e (source, to, juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, gateView, gateView, now, to, now, 1, true);
+        gateView->mouseDown (e);
+        gateView->mouseUp (e);
+        wait (50);
+        report (std::abs (get ("GATE_THRESH") + 30.0f) < 1.5f && std::abs (gateView->getThreshold() + 30.0f) < 1.5f, "dragging the line sets the threshold");
+    }
+
+    // delay: tap, notes, the Time knob
+    bar.addPedal (delay);
+    wait (100);
+    page = blocks.getPedalPage();
+    shot ("new_delay_free.png");
+    for (double ms : { 1000.0, 1500.0, 2000.0, 2500.0 })
+        page->tap (ms);
+    report (std::abs (p.getTempo() - 120.0f) < 0.5f && page->currentNote() == 1 && std::abs (p.getDelayTimeMs (delay) - 500.0f) < 1.0f,
+            "tapping sets the tempo and puts the delay on quarter notes");
+    page->getNoteButton (2)->triggerClick();
+    wait (100);
+    report (std::abs (p.getDelayTimeMs (delay) - 375.0f) < 1.0f && std::abs (page->getKnob (0)->slider.getValue() - 375.0) < 1.0,
+            "a dotted eighth at 120 BPM is 375 ms, and the Time knob shows it");
+    shot ("new_delay_note.png");
+    page->setNote (0);
+    wait (50);
+    report (std::abs (get ("DELAY_TIME") - 375.0f) < 1.0f && std::abs (p.getDelayTimeMs (delay) - 375.0f) < 1.0f, "going back to Free keeps the time");
+    page->setNote (1);
+    wait (50);
+    page->getKnob (0)->slider.onDragStart();
+    page->getKnob (0)->slider.setValue (700.0, juce::sendNotificationSync);
+    page->getKnob (0)->slider.onDragEnd();
+    wait (50);
+    report (page->currentNote() == 0 && std::abs (p.getDelayTimeMs (delay) - 700.0f) < 1.0f, "turning the Time knob takes the delay off the tempo");
+
+    // cab curve
+    bar.select (cabBlock);
+    setParam (p, "CAB_LOWCUT", 90.0f);
+    setParam (p, "CAB_HIGHCUT", 7500.0f);
+    wait (100);
+    auto& curve = blocks.getCabPage().getCurve();
+    shot ("new_cab.png");
+    {
+        const auto source = juce::Desktop::getInstance().getMainMouseSource();
+        const auto now = juce::Time::getCurrentTime();
+        const auto from = curve.handleCentre (1);
+        const auto to = from.withX ((float) curve.getWidth() * CabResponse::unitOf (5000.0f));
+        auto event = [&] (juce::Point<float> at) { return juce::MouseEvent (source, at, juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &curve, &curve, now, from, now, 1, true); };
+        curve.mouseDown (event (from));
+        curve.mouseDrag (event (to));
+        curve.mouseUp (event (to));
+        wait (50);
+        report (std::abs (get ("CAB_HIGHCUT") - 5000.0f) < 60.0f, "dragging the right point sets the high cut (" + juce::String (get ("CAB_HIGHCUT")) + ")");
+        report (std::abs (get ("CAB_LOWCUT") - 90.0f) < 1.0f, "...and leaves the low cut alone");
+    }
+
+    // empty NAM slot, broken file, then a good one
+    auto& amp = blocks.getAmpPage();
+    bar.select (PedalCatalog::ampItem);
+    amp.namButton.triggerClick();
+    wait (150);
+    report (amp.guide.isVisible() && ! amp.modelSlot.isVisible() && ! amp.browser.isVisible() && ! amp.getInputKnob().isVisible(),
+            "NAM without a model shows what to do instead of knobs, and no empty list");
+    shot ("new_nam_empty.png");
+
+    const auto models = juce::File (__FILE__).getParentDirectory().getChildFile ("models");
+    const auto broken = dir.getChildFile ("Broken Amp.nam");
+    broken.replaceWithText ("{ \"half a file");
+    amp.guide.filesDropped ({ broken.getFullPathName() }, 0, 0);
+    wait (600);
+    report (amp.guide.isVisible() && amp.guide.isShowingError() && ! amp.guide.getBody().contains ("parse"), "a broken file is explained in plain words");
+    shot ("new_nam_broken.png");
+    amp.guide.getSideButton().triggerClick();
+    wait (100);
+    shot ("new_nam_broken_details.png");
+    broken.deleteFile();
+
+    amp.guide.filesDropped ({ models.getChildFile ("test_wavenet.nam").getFullPathName() }, 0, 0);
+    wait (1000);
+    report (! amp.guide.isVisible() && amp.modelSlot.isVisible() && amp.getInputKnob().isVisible() && p.nam.hasModel(), "a good file brings the knobs back");
+    shot ("new_nam_loaded.png");
+    p.unloadNamModel();
+    wait (150);
+    report (amp.guide.isVisible() && amp.browser.isVisible(), "with files in the library the list stays next to the guide");
+    shot ("new_nam_empty_with_list.png");
+
+    // first-run setup
+    p.setOutputMuted (true);
+    view->showSetup();
+    wait (100);
+    auto* setup = dynamic_cast<SetupPage*> (blocks.getOverlay());
+    report (setup != nullptr && ! bar.isVisible(), "the setup covers the chain");
+    if (setup != nullptr)
+    {
+        setup->getNextButton().triggerClick();
+        wait (100);
+        feedSine (p);
+        wait (150);
+        report (setup->getStep() == SetupPage::level, "step two is the level");
+        shot ("new_setup_level.png");
+        setup->getNextButton().triggerClick();
+        wait (100);
+        shot ("new_setup_sound.png");
+        setup->getNextButton().triggerClick();
+        wait (200);
+        report (! p.isOutputMuted() && p.isSetupDone() && blocks.getOverlayKind() == BlockEditor::Overlay::none, "the last step turns the sound on and ends the setup");
+    }
+    report (SetupPage::judge (-60.0f).startsWith ("No signal") && SetupPage::judge (-30.0f).startsWith ("Too quiet")
+                && SetupPage::judge (-10.0f).startsWith ("Good") && SetupPage::judge (-1.0f).startsWith ("Too loud"), "the level is judged in words");
+
+    view->getDropoutButton().setVisible (true);
+    view->getMuteBanner().setVisible (true);
+    {
+        auto& drop = view->getDropoutButton();
+        auto& footer = view->getFooter();
+        report (drop.getX() > footer.getX() + footer.inMeter.getRight() && drop.getRight() < footer.getX() + footer.getTunerButton().getX(),
+                "the dropout warning fits between the In meter and the tuner button");
+        report (view->getMuteBanner().getX() > footer.getX() + footer.getTunerButton().getRight(), "...and the mute note right of it");
+    }
+
+    editor.reset();
+    FileLibrary::rootOverride().deleteRecursively();
+}
+
+void renderUiSnapshots (const juce::File& dir, const juce::String& part)
 {
     dir.createDirectory();
+    FileLibrary::useTrash() = false;
+    if (part != "rig")
+        checkGraphsAndGuides (dir);
+    if (part == "graphs")
+        return;
 
     // the library lives in a temporary folder, never in the user's real Documents/tini
     FileLibrary::rootOverride() = dir.getChildFile ("tini_library_tmp");
@@ -109,35 +318,22 @@ void renderUiSnapshots (const juce::File& dir)
     settle();
     save (*editor, dir.getChildFile ("ui_post_amp_only.png"));
 
-    // Interaction: clicking a pedal's "x" must take it out of the chain.
+    // Interaction: "Remove" in a block's menu must take it out of the chain.
     for (auto id : { "GATE", "BOOST" })
         setParam (p, juce::String (id) + "_ADDED", 1.0f);
     settle();
 
-    std::function<juce::Button* (juce::Component&)> findRemoveButton = [&] (juce::Component& parent) -> juce::Button*
-    {
-        for (auto* child : parent.getChildren())
-        {
-            if (auto* b = dynamic_cast<juce::Button*> (child); b != nullptr && b->getName() == "remove")
-                return b;
-            if (auto* found = findRemoveButton (*child))
-                return found;
-        }
-        return nullptr;
-    };
+    auto* firstBar = findFirst<ChainBar> (*editor);
+    report (firstBar != nullptr && firstBar->canPerform (0, BlockAction::remove), "an added pedal can be removed");
 
-    auto* removeButton = findRemoveButton (*editor);
-    const bool found = removeButton != nullptr;
-    std::printf ("[%s] a remove button exists on the added pedals\n", found ? " OK " : "FAIL");
-
-    if (found)
+    if (firstBar != nullptr)
     {
         const bool gateBefore = p.apvts.getRawParameterValue ("GATE_ADDED")->load() > 0.5f;
-        removeButton->triggerClick();
+        firstBar->perform (0, BlockAction::remove);
         juce::MessageManager::getInstance()->runDispatchLoopUntil (250);
 
         const bool gateAfter = p.apvts.getRawParameterValue ("GATE_ADDED")->load() > 0.5f;
-        std::printf ("[%s] clicking the pedal's x removes it from the chain (gate: %d -> %d)\n",
+        std::printf ("[%s] Remove takes the pedal out of the chain (gate: %d -> %d)\n",
                      (gateBefore && ! gateAfter) ? " OK " : "FAIL", (int) gateBefore, (int) gateAfter);
         save (*editor, dir.getChildFile ("ui_after_remove.png"));
     }
@@ -501,8 +697,8 @@ void renderUiSnapshots (const juce::File& dir)
         settleLoop (100);
         report (ampType() > 0.5f && amp.namButton.getToggleState() && ! amp.builtInButton.getToggleState(),
                 "the NAM button switches the amp to NAM");
-        report (! amp.getDriveKnob().isVisible() && amp.getInputKnob().isVisible() && amp.modelSlot.isVisible(),
-                "NAM mode shows Input instead of Drive, and the model slot");
+        report (! amp.getDriveKnob().isVisible() && ! amp.getInputKnob().isVisible() && amp.guide.isVisible(),
+                "NAM mode without a model shows the guide instead of the knobs");
         save (*editor, dir.getChildFile ("ui_amp_nam_empty.png"));
 
         p.loadNamModel (model);
@@ -577,7 +773,7 @@ void renderUiSnapshots (const juce::File& dir)
         settleLoop (300);
         report (shownName() == "High Gain Rhythm", "the next arrow loads the next preset: " + shownName());
         report (std::abs (p.apvts.getRawParameterValue ("DRIVE")->load() - 85.0f) < 0.01f, "...and applies its settings");
-        report (pedalCount() == 4, "...and rebuilds the chain (" + juce::String (pedalCount()) + " pedals)");
+        report (pedalCount() == 3, "...and rebuilds the chain (" + juce::String (pedalCount()) + " pedals)");
         save (*editor, dir.getChildFile ("ui_preset_high_gain.png"));
 
         bar->getPrevButton().triggerClick();
@@ -587,7 +783,7 @@ void renderUiSnapshots (const juce::File& dir)
         bar->select (0);
         bar->getPrevButton().triggerClick();
         settleLoop (200);
-        report (shownName() == p.presets.get (p.presets.size() - 1).name, "previous wraps around to the last preset: " + shownName());
+        report (shownName() == p.presets.get (p.presets.listOrder().back()).name, "previous wraps around to the last preset: " + shownName());
         bar->getNextButton().triggerClick();
         settleLoop (200);
         report (shownName() == "Default", "next wraps around to the first preset");
@@ -640,7 +836,7 @@ void renderUiSnapshots (const juce::File& dir)
         settleLoop (200);
         bar->getPrevButton().triggerClick();
         settleLoop (300);
-        report (shownName() == "UI Test Tone", "the saved preset is the last one in the list: " + shownName());
+        report (shownName() == "UI Test Tone", "the saved preset comes before the factory presets: " + shownName());
         report (std::abs (p.apvts.getRawParameterValue ("DRIVE")->load() - 70.0f) < 0.01f, "...and restores the saved settings");
         settleLoop (2000);
         report (! bar->getSaveButton().isVisible(), "the Save button goes away again once nothing is changed");
@@ -709,6 +905,25 @@ void renderUiSnapshots (const juce::File& dir)
                 report (list->findRow ("Renamed Tone") != nullptr && list->findRow ("UI Test Tone") == nullptr, "the list was rebuilt");
             }
 
+            // stars and search
+            {
+                report (list->getShownNames()[0] == "Another Tone", "your own presets come before the factory ones");
+                if (auto* lead = list->findRow ("Classic Lead"))
+                    lead->onStar();
+                settleLoop (200);
+                report (list->getShownNames()[0] == "Classic Lead" && list->findRow ("Classic Lead")->isStarred(), "a starred preset moves to the top");
+                save (*editor, dir.getChildFile ("ui_preset_list_starred.png"));
+                list->setSearch ("tone ren");
+                report (list->getShownNames() == juce::StringArray { "Renamed Tone" }, "the search finds a name by its words");
+                save (*editor, dir.getChildFile ("ui_preset_list_search.png"));
+                list->setSearch ("zzz");
+                report (list->getNumRows() == 0, "...and says so when nothing matches");
+                save (*editor, dir.getChildFile ("ui_preset_list_no_match.png"));
+                list->setSearch ({});
+                list->findRow ("Classic Lead")->onStar();
+                settleLoop (200);
+            }
+
             // delete: asks first, KEEP backs out, DELETE removes
             row = list->findRow ("Renamed Tone");
             if (row != nullptr)
@@ -726,7 +941,7 @@ void renderUiSnapshots (const juce::File& dir)
 
                 report (p.presets.indexOf ("Renamed Tone") < 0, "DELETE removes the preset");
                 report (list->findRow ("Renamed Tone") == nullptr && list->getNumRows() == p.presets.size(), "the list no longer shows it");
-                report (shownName() == "Untitled", "deleting the current preset leaves the bar untitled: " + shownName());
+                report (shownName() == "Untitled" && bar->getSaveButton().isVisible(), "deleting the current preset leaves the bar untitled: " + shownName());
                 save (*editor, dir.getChildFile ("ui_preset_list_after_delete.png"));
             }
 
@@ -1389,9 +1604,9 @@ void renderUiSnapshots (const juce::File& dir)
                         second = tile;
 
                 report (second != nullptr, "the second NAM pedal has a tile");
-                if (second != nullptr && second->onRemove)
+                if (second != nullptr)
                 {
-                    second->onRemove();
+                    chainBar.perform (second->getItem(), BlockAction::remove);
                     settleLoop (300);
                     report (p.apvts.getRawParameterValue ("CAP_ADDED_2")->load() < 0.5f && ! p.pedalNam[1].hasModel()
                                 && p.pedalNam[1].getFile() == juce::File(),
@@ -2134,6 +2349,13 @@ void renderUiSnapshots (const juce::File& dir)
             // muted start: the banner, the speaker button and the Space key
             auto& footer = view->getFooter();
             auto& mute = footer.getMuteButton();
+
+            auto* firstRun = dynamic_cast<SetupPage*> (view->getBlocks().getOverlay());
+            report (firstRun != nullptr && ! view->getMuteBanner().isVisible(), "the first start opens the setup");
+            if (firstRun != nullptr)
+                firstRun->getSkipButton().triggerClick();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+            report (view->getBlocks().getOverlay() == nullptr && p.isSetupDone() && p.isOutputMuted(), "Skip closes it for good and leaves the sound off");
             report (view->getMuteBanner().isVisible() && mute.isVisible() && mute.getToggleState(), "a muted start shows the banner and lights the speaker button");
             report (mute.getBounds().getCentreY() == footer.outMeter.getY() + footer.outMeter.getLinesCentreY()
                         && mute.getRight() < footer.outMeter.getX(),
@@ -2242,6 +2464,17 @@ void renderUiSnapshots (const juce::File& dir)
                 settings->getStartMutedSwitch().triggerClick();
                 juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
                 report (! p.getStartMuted(), "the Start muted switch is in Settings");
+            }
+
+            if (settings != nullptr)
+            {
+                settings->getSetupButton().triggerClick();
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+                report (dynamic_cast<SetupPage*> (view->getBlocks().getOverlay()) != nullptr, "the setup can be run again from Settings");
+                save (*standalone, dir.getChildFile ("new_setup_device.png"));
+                view->showPage (MainView::Page::rig);
+                view->getGearButton().triggerClick();
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
             }
 
             // with a real device, if this machine has one (an output only, so nothing is recorded or fed back)

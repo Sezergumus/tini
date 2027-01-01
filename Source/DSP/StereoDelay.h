@@ -60,7 +60,7 @@ public:
     }
 
 private:
-    static constexpr double maxDelaySeconds = 1.1;
+    static constexpr double maxDelaySeconds = 2.1;
 
     juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> line { 96000 };
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> timeSmoothed;

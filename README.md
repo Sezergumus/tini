@@ -57,7 +57,7 @@ tını is the opposite: **bring any `.nam` capture** (there are thousands of fre
   </tr>
   <tr>
     <td valign="top"><b>Built-in tuner.</b> Mutes the output while you tune. Reference pitch is adjustable.</td>
-    <td valign="top"><b>Presets.</b> Step through them with the arrows, save your own, rename and delete from the list.</td>
+    <td valign="top"><b>Presets.</b> Step through them with the arrows, save your own, star the ones you use, search, rename and delete from the list.</td>
   </tr>
 </table>
 
@@ -70,7 +70,7 @@ tını is the opposite: **bring any `.nam` capture** (there are thousands of fre
 | **Pedals** | Noise gate, compressor, boost, overdrive, chorus, delay, reverb, plus **NAM pedals** (any capture, named after its model, no small limit on copies) |
 | **Signal chain** | Drag pedals and the amp to reorder. Nothing is fixed in place |
 | **Library** | `Documents/tini` with Amps, Pedals, Cabs and Other models. Live folder watching, search, packs, filters, drag and drop |
-| **Presets** | Factory presets, save / load / rename / delete |
+| **Presets** | Factory presets, save / load / rename / delete, stars and search |
 | **Audio** | ASIO on Windows for low-latency playing; real device round-trip latency (`≈ xx ms`) in the standalone |
 | **Safe start** | The standalone starts muted, so a guitar next to the speakers cannot howl. Unmute with the button or Space (can be turned off in Settings) |
 | **Undo and A/B** | Undo and redo every change, compare two versions of a sound with one click |

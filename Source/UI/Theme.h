@@ -93,6 +93,12 @@ namespace Theme
     /** Numbers use Inter as well; kept as a name so call sites say what they show. */
     inline juce::Font mono (float size, bool bold = false) { return ui (size, bold); }
 
+    /** A number with `decimals` places. (juce::String writes every digit when it is asked for none.) */
+    inline juce::String number (double value, int decimals)
+    {
+        return decimals > 0 ? juce::String (value, decimals) : juce::String (juce::roundToInt (value));
+    }
+
     /** "NOISE GATE 2" -> "Noise Gate 2". The catalog keeps its names in capitals; the UI shows Title Case. */
     inline juce::String titleCase (const juce::String& text)
     {

@@ -149,11 +149,20 @@ private:
         const auto info = LatencyProbe::query();
         const double ms = LatencyProbe::roundTripMs (info, processor.getLatencySamples());
 
+        if (++cpuTicks >= 30)   // once a second, or the number could not be read
+        {
+            cpuTicks = 0;
+            cpuPercent = juce::roundToInt (manager.getCpuUsage() * 100.0);
+        }
+
         const auto text = ms >= 0.0 ? juce::String (ms, 1) + " ms" : juce::String ("No audio");
-        const auto hint = ms < 0.0  ? juce::String ("Choose a device to start")
+        auto hint = ms < 0.0  ? juce::String ("Choose a device to start")
                         : ms < 12.0 ? juce::String ("Round trip, comfortable to play")
                         : ms < 25.0 ? juce::String ("Round trip, a slight delay")
                                     : juce::String ("Round trip, try a smaller buffer or an ASIO driver");
+
+        if (ms >= 0.0)
+            hint << juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")) << "CPU " << cpuPercent << " %";
 
         if (text != latencyText || hint != latencyHint)
         {
@@ -335,6 +344,7 @@ private:
     juce::Rectangle<int> levelArea, bufferArea, latencyArea, hintArea;
     juce::String latencyText, latencyHint, error;
     float shownLevel = 0.0f;
+    int cpuTicks = 29, cpuPercent = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AudioPanel)
 };

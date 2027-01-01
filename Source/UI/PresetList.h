@@ -4,7 +4,7 @@
 #include "Theme.h"
 
 //==============================================================================
-/** One line of the preset list. User presets show a pencil (rename) and a bin (delete) on hover;
+/** One line of the preset list, with a star that puts it at the top of the list. User presets show a pencil (rename) and a bin (delete) on hover;
     both work in place: renaming turns the line into a text field, deleting asks "sure?" first. */
 class PresetRow : public juce::Component
 {
@@ -16,10 +16,11 @@ public:
     std::function<juce::Result (const juce::String&)> onRename;   // commit a new name
     std::function<juce::Result (const juce::String&)> checkName;  // live check while typing
     std::function<void()> onDeleteConfirmed;
+    std::function<void()> onStar;                                 // the star was clicked
     std::function<void (const juce::String&)> onHint;             // message for the list footer ("" = none)
 
-    PresetRow (const juce::String& presetName, bool isFactory, bool isCurrent)
-        : name (presetName), factory (isFactory), current (isCurrent)
+    PresetRow (const juce::String& presetName, bool isFactory, bool isCurrent, bool isStarred)
+        : name (presetName), factory (isFactory), current (isCurrent), starred (isStarred)
     {
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
 
@@ -44,6 +45,7 @@ public:
 
     const juce::String& getPresetName() const { return name; }
     bool isFactory() const { return factory; }
+    bool isStarred() const { return starred; }
     Mode getMode() const { return mode; }
 
     //==========================================================================
@@ -157,10 +159,17 @@ public:
             g.strokePath (tick, juce::PathStrokeType (1.7f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
 
-        auto text = r.withTrimmedLeft (34.0f).withTrimmedRight (hover && ! factory ? 70.0f : 14.0f);
+        auto text = r.withTrimmedLeft (34.0f).withTrimmedRight (hover && ! factory ? 98.0f : 38.0f);
         g.setColour (current ? Theme::accent.brighter (0.25f) : Theme::textHi);
         g.setFont (Theme::ui (13.0f, current));
         g.drawText (name, text, juce::Justification::centredLeft, true);
+
+        juce::Path star;
+        star.addStar (starRect().getCentre().translated (0.0f, 0.5f), 5, 3.3f, 7.2f);
+        g.setColour (starred ? Theme::amber : hoverIcon == 3 ? Theme::textHi : Theme::disabled);
+        if (starred)
+            g.fillPath (star);
+        g.strokePath (star, juce::PathStrokeType (1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
         if (hover && ! factory)
         {
@@ -202,20 +211,24 @@ public:
         {
             case 1:  beginRename(); break;
             case 2:  beginDelete(); break;
+            case 3:  if (onStar) onStar(); break;
             default: if (onPick) onPick(); break;
         }
     }
 
 private:
-    juce::Rectangle<float> deleteRect() const
+    juce::Rectangle<float> starRect() const
     {
         return juce::Rectangle<float> (26.0f, 26.0f).withCentre ({ (float) getWidth() - 6.0f - 8.0f - 13.0f, (float) getHeight() * 0.5f });
     }
+    juce::Rectangle<float> deleteRect() const { return starRect().translated (-30.0f, 0.0f); }
     juce::Rectangle<float> renameRect() const { return deleteRect().translated (-28.0f, 0.0f); }
 
     int iconAt (juce::Point<float> p) const
     {
-        if (factory || mode != Mode::normal)  return 0;
+        if (mode != Mode::normal)             return 0;
+        if (starRect().contains (p))          return 3;
+        if (factory)                          return 0;
         if (deleteRect().contains (p))        return 2;
         if (renameRect().contains (p))        return 1;
         return 0;
@@ -257,8 +270,8 @@ private:
     }
 
     juce::String name;
-    bool factory, current, hover = false;
-    int hoverIcon = 0;   // 0 none, 1 pencil, 2 bin
+    bool factory, current, starred, hover = false;
+    int hoverIcon = 0;   // 0 none, 1 pencil, 2 bin, 3 star
     Mode mode = Mode::normal;
 
     juce::TextEditor nameEditor;
@@ -266,7 +279,8 @@ private:
 };
 
 //==============================================================================
-/** Contents of the call-out that opens from the preset name: a scrolling list in two sections. */
+/** Contents of the call-out that opens from the preset name: a search field and a scrolling list: the starred
+    presets, then the user's own, then the factory ones. The arrows of the header follow the same order. */
 class PresetListPanel : public juce::Component
 {
 public:
@@ -282,15 +296,55 @@ public:
         viewport.setScrollBarThickness (8);
         addAndMakeVisible (viewport);
 
+        searchBox.setOpaque (false);   // rounded corners
+        searchBox.setTextToShowWhenEmpty ("Search presets", Theme::textLo);
+        searchBox.setFont (Theme::ui (13.0f));
+        searchBox.setColour (juce::TextEditor::backgroundColourId, Theme::surface);   // the bubble has the colour fields usually have
+        searchBox.setIndents (10, 7);
+        searchBox.onTextChange = [this] { rebuild(); };
+        searchBox.onReturnKey  = [this] { if (! rows.isEmpty()) pick (rows[0]->getPresetName()); };
+        searchBox.onEscapeKey  = [this]
+        {
+            if (searchBox.isEmpty())
+            {
+                if (auto* box = findParentComponentOfClass<juce::CallOutBox>())
+                    box->dismiss();
+            }
+            else
+            {
+                searchBox.setText ({}, true);
+            }
+        };
+        addAndMakeVisible (searchBox);
+
         rebuild();
 
-        const int natural = padding + headerHeight + content.getHeight() + footerHeight + padding;
+        const int natural = padding + headerHeight + searchHeight + content.getHeight() + footerHeight + padding;
         setSize (width, juce::jmin (maxHeight, natural));
 
         // open with the current preset in view
         const int current = processor.getCurrentPresetIndex();
         if (current >= 0)
-            viewport.setViewPosition (0, juce::jmax (0, rows[current]->getY() - 120));
+            if (auto* row = findRow (processor.presets.get (current).name))
+                viewport.setViewPosition (0, juce::jmax (0, row->getY() - 120));
+    }
+
+    juce::TextEditor& getSearchBox() { return searchBox; }
+
+    /** The preset names from top to bottom. */
+    juce::StringArray getShownNames() const
+    {
+        juce::StringArray names;
+        for (auto* row : rows)
+            names.add (row->getPresetName());
+        return names;
+    }
+
+    /** Filters the list: a preset is shown if its name has every word. */
+    void setSearch (const juce::String& text)
+    {
+        searchBox.setText (text, false);
+        rebuild();
     }
 
     PresetRow* findRow (const juce::String& name) const
@@ -326,7 +380,9 @@ public:
         footer.setY (getHeight() - padding - footerHeight);
         g.setFont (Theme::ui (12.0f));
         g.setColour (hint.isNotEmpty() ? Theme::danger : Theme::textLo);
-        g.drawText ((hint.isNotEmpty() ? hint : juce::String ("Hover one of your presets to rename or delete it")),
+        const bool hasOwn = processor.presets.size() > processor.presets.getNumFactory();
+        g.drawText (hint.isNotEmpty() ? hint : juce::String (hasOwn ? "Hover one of your presets to rename or delete it"
+                                                                    : "Press Save to keep a sound of your own here"),
                     footer, juce::Justification::centredLeft, true);
     }
 
@@ -334,6 +390,7 @@ public:
     {
         auto b = getLocalBounds().reduced (padding, 0);
         b.removeFromTop (padding + headerHeight);
+        searchBox.setBounds (b.removeFromTop (searchHeight).withTrimmedBottom (6).withTrimmedTop (2));
         b.removeFromBottom (footerHeight + padding);
         viewport.setBounds (b);
         content.setSize (juce::jmax (1, viewport.getMaximumVisibleWidth()), content.getHeight());
@@ -350,10 +407,24 @@ public:
         rows.clear();
         hint = {};
 
-        for (int i = 0; i < pm.size(); ++i)
+        juce::StringArray words;
+        words.addTokens (searchBox.getText(), " ", "");
+        words.removeEmptyStrings();
+
+        for (const int i : pm.listOrder())
         {
             const auto presetName = pm.get (i).name;
-            auto* row = rows.add (new PresetRow (presetName, pm.get (i).factory, i == current));
+            if (std::any_of (words.begin(), words.end(), [&] (const juce::String& w) { return ! presetName.containsIgnoreCase (w); }))
+                continue;
+
+            auto* row = rows.add (new PresetRow (presetName, pm.get (i).factory, i == current, pm.isStarred (i)));
+            row->onStar = [this, presetName]
+            {
+                const int index = processor.presets.indexOf (presetName);
+                if (index >= 0)
+                    processor.presets.setStarred (index, ! processor.presets.isStarred (index));
+                changedLater();
+            };
 
             row->onPick = [this, presetName] { pick (presetName); };
             row->checkName = [this, presetName] (const juce::String& text)
@@ -376,7 +447,7 @@ public:
             content.addAndMakeVisible (row);
         }
 
-        content.setRows (rows, pm.getNumFactory());
+        content.setRows (rows);
         content.setSize (juce::jmax (1, viewport.getMaximumVisibleWidth()), content.getHeight());
         content.layout();
 
@@ -386,84 +457,66 @@ public:
     }
 
 private:
-    static constexpr int padding = 10, headerHeight = 34, footerHeight = 18;
+    static constexpr int padding = 10, headerHeight = 34, searchHeight = 40, footerHeight = 18;
 
     /** The scrolled surface: section titles and the rows. */
     class Content : public juce::Component
     {
     public:
-        void setRows (const juce::OwnedArray<PresetRow>& newRows, int numFactoryRows)
+        void setRows (const juce::OwnedArray<PresetRow>& newRows)
         {
             rowList.clear();
             for (auto* r : newRows)
                 rowList.add (r);
-            numFactory = numFactoryRows;
-
-            const int numUser = rowList.size() - numFactory;
-            const int y = sectionHeight + numFactory * PresetRow::height
-                        + sectionHeight + juce::jmax (1, numUser) * PresetRow::height;
-            setSize (getWidth(), y + 6);
+            layout();
         }
 
         void layout()
         {
+            titles.clear();
             int y = 0;
-            factoryTitleY = y;
-            y += sectionHeight;
-
-            for (int i = 0; i < rowList.size(); ++i)
+            juce::String section;
+            for (auto* row : rowList)
             {
-                if (i == numFactory)
+                const juce::String own = row->isStarred() ? "Starred" : row->isFactory() ? "Factory" : "Yours";
+                if (own != section)
                 {
-                    userTitleY = y;
+                    section = own;
+                    titles.push_back ({ section, y });
                     y += sectionHeight;
                 }
-                rowList[i]->setBounds (0, y, getWidth(), PresetRow::height);
+                row->setBounds (0, y, getWidth(), PresetRow::height);
                 y += PresetRow::height;
             }
-
-            if (rowList.size() == numFactory)
-            {
-                userTitleY = y;
-                emptyY = y + sectionHeight;
-            }
-            else
-            {
-                emptyY = -1;
-            }
+            setSize (getWidth(), juce::jmax (y, PresetRow::height) + 6);
             repaint();
         }
 
         void paint (juce::Graphics& g) override
         {
-            auto title = [&] (const juce::String& text, int y)
+            const auto font = Theme::ui (12.0f);
+            g.setFont (font);
+            for (const auto& [text, y] : titles)
             {
-                const auto font = Theme::ui (12.0f);
                 g.setColour (Theme::textLo);
-                g.setFont (font);
                 g.drawText (text, 16, y + 8, 120, sectionHeight - 8, juce::Justification::centredLeft, false);
 
                 const float tw = font.getStringWidthFloat (text);
                 g.setColour (Theme::divider.withAlpha (0.10f));
                 g.fillRect (16.0f + tw + 10.0f, (float) y + (float) sectionHeight * 0.5f + 4.0f, (float) getWidth() - tw - 40.0f, 1.0f);
-            };
+            }
 
-            title ("Factory", factoryTitleY);
-            title ("User", userTitleY);
-
-            if (emptyY >= 0)
+            if (rowList.isEmpty())
             {
                 g.setColour (Theme::textLo);
-                g.setFont (Theme::ui (12.0f));
-                g.drawText ("Nothing saved yet - press Save to keep your setup", 16, emptyY, getWidth() - 32, PresetRow::height,
-                            juce::Justification::centredLeft, true);
+                g.drawText ("No preset with that name", 16, 0, getWidth() - 32, PresetRow::height, juce::Justification::centredLeft, true);
             }
         }
 
     private:
         static constexpr int sectionHeight = 28;
         juce::Array<PresetRow*> rowList;
-        int numFactory = 0, factoryTitleY = 0, userTitleY = 0, emptyY = -1;
+        std::vector<std::pair<juce::String, int>> titles;
     };
 
     void pick (const juce::String& presetName)
@@ -503,6 +556,7 @@ private:
     }
 
     TiniAudioProcessor& processor;
+    juce::TextEditor searchBox;
     juce::Viewport viewport;
     Content content;
     juce::OwnedArray<PresetRow> rows;
