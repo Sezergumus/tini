@@ -185,7 +185,12 @@ public:
             slider.getProperties().set ("saved", mark);
             slider.repaint();
         }
+
+        // what the mark stands for, while the knob is somewhere else
+        slider.setTooltip (canPerform (KnobAction::backToSaved) ? "Preset: " + valueText (*value) : juce::String());
     }
+
+    juce::String valueText (double value) const { return format ? format (value) : Theme::number (value, decimalPlaces) + unit; }
 
     //==========================================================================
     // The menu of the knob
@@ -217,7 +222,7 @@ public:
 
     void showMenu()
     {
-        auto text = [this] (double value) { return format ? format (value) : Theme::number (value, decimalPlaces) + unit; };
+        auto text = [this] (double value) { return valueText (value); };
 
         juce::PopupMenu menu;
         auto add = [&] (KnobAction action, const juce::String& name, const juce::String& value = {})
