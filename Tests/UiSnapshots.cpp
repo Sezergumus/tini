@@ -2135,9 +2135,9 @@ void renderUiSnapshots (const juce::File& dir)
             auto& footer = view->getFooter();
             auto& mute = footer.getMuteButton();
             report (view->getMuteBanner().isVisible() && mute.isVisible() && mute.getToggleState(), "a muted start shows the banner and lights the speaker button");
-            report (mute.getBounds().getCentreY() == footer.getTunerButton().getBounds().getCentreY()
-                        && mute.getBounds().getCentreY() == footer.outMeter.getBounds().getCentreY(),
-                    "the speaker button sits on the centre line of the footer");
+            report (mute.getBounds().getCentreY() == footer.outMeter.getY() + footer.outMeter.getLinesCentreY()
+                        && mute.getRight() < footer.outMeter.getX(),
+                    "the speaker button is centred on the Out slider and level bar");
             {
                 const auto glyph = Icons::speaker (false).line.getBounds(), crossed = Icons::speaker (true).line.getBounds();
                 report (glyph.getCentre().getDistanceFrom ({ 0.5f, 0.5f }) < 0.01f && crossed.getCentre().getDistanceFrom ({ 0.5f, 0.5f }) < 0.01f,

@@ -61,8 +61,8 @@ public:
         auto right = b.removeFromRight (meterW);
         inMeter.setBounds (left);
         outMeter.setBounds (right);
-        muteButton.setBounds (b.removeFromRight (MuteButton::size + 12).removeFromLeft (MuteButton::size)
-                                  .withSizeKeepingCentre (MuteButton::size, MuteButton::size));
+        muteButton.setBounds (juce::Rectangle<int> (MuteButton::size, MuteButton::size)
+                                  .withCentre ({ right.getX() - 12 - MuteButton::size / 2, outMeter.getY() + outMeter.getLinesCentreY() }));
 
         // The Tuner button sits on the middle line of the strip, whatever the meters take.
         tunerButton.setBounds (juce::Rectangle<int> (76, 28).withCentre (getLocalBounds().getCentre()));

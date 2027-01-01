@@ -317,6 +317,14 @@ public:
         }
     }
 
+    /** Middle of the gain line and the level bar together (the dB marks below do not count): what sits
+        next to the meter lines up with this. */
+    int getLinesCentreY() const
+    {
+        const auto area = contentArea();
+        return juce::roundToInt (area.getY() + (area.getHeight() - marksHeight) * 0.5f);
+    }
+
     /** True while the meter shows a level that is at or very near full scale. */
     bool isClipping() const { return peak > -1.0f; }
 
@@ -326,7 +334,7 @@ public:
 
         g.setColour (Theme::textLo);
         g.setFont (Theme::ui (12.0f));
-        g.drawText (title, area.withWidth (labelWidth),
+        g.drawText (title, area.withWidth (labelWidth).withHeight (area.getHeight() - marksHeight),
                     juce::Justification::centredLeft, false);
 
         const auto bar = barArea();
