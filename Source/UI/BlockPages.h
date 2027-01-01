@@ -8,6 +8,7 @@
 #include "FileBrowser.h"
 #include "NamGuide.h"
 #include "PedalGraphs.h"
+#include "AmpGraph.h"
 
 //==============================================================================
 /** What a ModelSlot works on: a NAM engine of the processor and how to load / clear it. The amp slot
@@ -391,15 +392,15 @@ private:
 };
 
 //==============================================================================
-/** The amp: Built-in / NAM switch, the model slot while NAM is selected, and the knobs.
-    Drive is the big main knob (Input takes its place for a NAM model, with the Level match switch
-    under it), then Low, Mid and High, then Master. In NAM mode the list of models takes the right
+/** The amp: Built-in / NAM switch, the model slot while NAM is selected, the tone curve over the live sound, and the
+    knobs. Drive comes first (Input takes its place for a NAM model, with the Level match switch under it), then Low,
+    Mid and High, then Master. In NAM mode the list of models takes the right
     column, from the top of the page down. */
 class AmpPage : public juce::Component
 {
 public:
     explicit AmpPage (TiniAudioProcessor& p)
-        : modelSlot (p), processor (p),
+        : modelSlot (p), processor (p), tone (p, Theme::ampColour),
           drive  ("Drive",  Theme::ampColour, 1),
           namIn  ("Input",  Theme::ampColour, 1, " dB"),
           low    ("Low",    Theme::ampColour, 1),
@@ -416,13 +417,12 @@ public:
         high.attach   (apvts, "HIGH");
         master.attach (apvts, "MASTER");
 
-        drive.setMaxDiameter (176);
-        namIn.setMaxDiameter (176);
-        for (auto* k : { &low, &mid, &high, &master })
-            k->setMaxDiameter (104);
+        for (auto* k : { &low, &mid, &high })
+            k->setBipolar();   // 5.0 is 0 dB
 
         for (auto* k : { &drive, &namIn, &low, &mid, &high, &master })
             addAndMakeVisible (k);
+        addAndMakeVisible (tone);
 
         builtInButton.setButtonText ("Built-in");
         namButton.setButtonText ("NAM");
@@ -460,9 +460,18 @@ public:
         refresh();
     }
 
+    void visibilityChanged() override
+    {
+        if (! isVisible())
+            tone.rest();
+    }
+
     /** Called from the UI timer: follows the amp type parameter and the model's loading state. */
     void refresh()
     {
+        for (auto* k : { &drive, &namIn, &low, &mid, &high, &master })
+            k->refreshSaved();
+
         const bool namMode = processor.apvts.getRawParameterValue ("AMP_TYPE")->load() > 0.5f;
 
         const bool guided = namMode && NamGuide::isNeeded (processor.nam);
@@ -485,8 +494,16 @@ public:
         guide.setVisible (guided);
         for (auto* k : { &low, &mid, &high, &master })
             k->setVisible (! guided);
+        tone.setVisible (! guided);
         if (guided)
+        {
+            tone.rest();
             guide.refresh (processor.nam);
+        }
+        else
+        {
+            tone.refresh();
+        }
 
         const bool showBrowser = shouldShowBrowser();
         if (browser.isVisible() != showBrowser)
@@ -510,10 +527,6 @@ public:
         // track of the segmented switch
         g.setColour (juce::Colour (0x3d767680));   // tertiarySystemFill
         g.fillRoundedRectangle (segmentArea.toFloat(), 9.0f);
-
-        g.setColour (Theme::divider);
-        for (auto x : guide.isVisible() ? std::vector<int>() : dividerX)
-            g.fillRect ((float) x, (float) dividerTop, 1.0f, (float) (dividerBottom - dividerTop));
 
         if (levelSwitch.isVisible())
         {
@@ -546,42 +559,34 @@ public:
         b.removeFromTop (8);
         guide.setBounds (b.withTrimmedTop (4));
 
-        const int w = b.getWidth();
-        auto driveSection  = b.removeFromLeft (w * 30 / 100);
-        auto eqSection     = b.removeFromLeft (w * 50 / 100);
-        auto masterSection = b;
+        // the tone curve gets what the knobs leave
+        const int knobRow = knobSize + LabeledKnob::textHeight;
+        auto row = b.removeFromBottom (knobRow + (laidOutInNamMode ? levelRowHeight : 0));
+        tone.setBounds (b.withTrimmedTop (4).withTrimmedBottom (12));
+        row.setHeight (knobRow);
 
-        dividerX = { driveSection.getRight(), eqSection.getRight() };
-        dividerTop = b.getY() + 24;
-        dividerBottom = b.getBottom() - 24;
+        const int cellW = juce::jmin (168, row.getWidth() / 5);
+        row = row.withSizeKeepingCentre (cellW * 5, knobRow);
+        const auto first = row.removeFromLeft (cellW);
+        drive.setBounds (first);
+        namIn.setBounds (first);
+        for (auto* k : { &low, &mid, &high, &master })
+            k->setBounds (row.removeFromLeft (cellW));
+        for (auto* k : { &drive, &namIn, &low, &mid, &high, &master })
+            k->setMaxDiameter (juce::jmin (knobSize, cellW - 10));
 
-        auto place = [] (LabeledKnob& knob, juce::Rectangle<int> area, int maxDiameter)
-        {
-            const int cellH = juce::jmin (area.getHeight(), maxDiameter + LabeledKnob::textHeight);
-            knob.setBounds (area.reduced (12, 0).withSizeKeepingCentre (area.getWidth() - 24, cellH));
-        };
-
-        place (drive, driveSection, 176);
-
-        // Input, with the Level match switch under it (it acts on the level the model gets)
-        place (namIn, driveSection.withTrimmedBottom (levelRowHeight), 176);
+        // the Level match switch sits under Input (it acts on the level the model gets)
         {
             const auto font = Theme::ui (12.0f);
             const int labelW = (int) std::ceil (font.getStringWidthFloat ("Level match")) + 2;
-            const int rowW = 44 + 8 + labelW;
-            auto row = juce::Rectangle<int> (rowW, 28).withCentre ({ namIn.getBounds().getCentreX(), namIn.getBottom() + 6 + 14 });
-            levelSwitch.setBounds (row.removeFromLeft (44));
-            row.removeFromLeft (8);
-            levelLabel = row;
+            auto line = juce::Rectangle<int> (44 + 8 + labelW, 28).withCentre ({ first.getCentreX(), first.getBottom() + 4 + 14 });
+            line.setX (juce::jmax (0, line.getX()));
+            levelSwitch.setBounds (line.removeFromLeft (44));
+            line.removeFromLeft (8);
+            levelLabel = line;
         }
 
-        const int cellW = eqSection.getWidth() / 3;
-        for (auto* k : { &low, &mid, &high })
-            place (*k, eqSection.removeFromLeft (cellW), 104);
-
-        place (master, masterSection, 104);
-
-        // the dividers are painted here, not by a child: without this the old lines stay on screen
+        // the track of the switch and the label are painted here, not by a child
         repaint();
     }
 
@@ -599,7 +604,7 @@ private:
         return laidOutInNamMode && (laidOutWithGuide ? ! libraryEmpty : modelSlot.isBrowseOpen());
     }
 
-    static constexpr int browserWidth = 300, levelRowHeight = 40;
+    static constexpr int browserWidth = 300, levelRowHeight = 32, knobSize = 96;
     juce::File browsedFile;
     bool laidOutWithBrowser = false;
     bool laidOutInNamMode = false, laidOutWithGuide = false, libraryEmpty = false;
@@ -617,13 +622,13 @@ private:
     }
 
     TiniAudioProcessor& processor;
+    ToneCurveView tone;
     LabeledKnob drive, namIn, low, mid, high, master;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> levelAttachment;
     juce::Rectangle<int> segmentArea, levelLabel;
-    std::vector<int> dividerX;
-    int dividerTop = 0, dividerBottom = 0;
 
 public:
+    ToneCurveView& getToneCurve() { return tone; }
     LabeledKnob& getDriveKnob() { return drive; }
     LabeledKnob& getInputKnob() { return namIn; }
 };
@@ -692,6 +697,8 @@ public:
     /** Called from the UI timer: follows the model's loading state and the list's folder. */
     void refresh()
     {
+        for (auto* k : knobs)
+            k->refreshSaved();
         if (gateView != nullptr)
             refreshGate();
         if (echoView != nullptr)
@@ -1064,6 +1071,8 @@ public:
     void refresh()
     {
         irSlot.refresh();
+        lowCut.refreshSaved();
+        highCut.refreshSaved();
 
         if (processor.loadedIrFile != drawnFile)
         {

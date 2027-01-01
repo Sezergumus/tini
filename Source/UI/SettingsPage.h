@@ -117,6 +117,21 @@ public:
         g.drawText ("Eigen (Mozilla Public License 2.0)", aboutLines[3], juce::Justification::centredLeft, false);
         g.drawText ("Free software, AGPL-3.0: github.com/Sezergumus/tini", aboutLines[4], juce::Justification::centredLeft, false);
 
+        heading ("Shortcuts", shortcutsHeading);
+        g.setFont (Theme::ui (12.0f));
+        const auto keys = shortcuts();
+        for (size_t i = 0; i < keys.size(); ++i)
+        {
+            const int rows = ((int) keys.size() + 1) / 2;
+            auto cell = shortcutsArea.withTrimmedLeft (((int) i / rows) * (shortcutsArea.getWidth() / 2))
+                            .withWidth (shortcutsArea.getWidth() / 2)
+                            .withTrimmedTop (((int) i % rows) * 20).withHeight (20);
+            g.setColour (Theme::textMid);
+            g.drawText (keys[i].first, cell.removeFromLeft (92), juce::Justification::centredLeft, false);
+            g.setColour (Theme::textLo);
+            g.drawText (keys[i].second, cell, juce::Justification::centredLeft, false);
+        }
+
         g.setColour (Theme::divider);
         g.fillRect (dividerX, audioHeading.getY(), 1, getHeight() - audioHeading.getY());
     }
@@ -158,16 +173,33 @@ public:
         right.removeFromTop (6);
         referenceLabel = right.removeFromTop (20);
         referenceSlider.setBounds (right.removeFromTop (28));
-        right.removeFromTop (28);
+        right.removeFromTop (16);
+
+        shortcutsHeading = right.removeFromTop (24);
+        right.removeFromTop (6);
+        shortcutsArea = right.removeFromTop (((int) shortcuts().size() + 1) / 2 * 20);
+        right.removeFromTop (14);
 
         aboutHeading = right.removeFromTop (24);
         right.removeFromTop (6);
         for (auto& line : aboutLines)
-            line = right.removeFromTop (20);
+            line = right.removeFromTop (18);
     }
 
 private:
     void timerCallback() override { updateAudioInfo(); }
+
+    /** The keys only work in the standalone: in a DAW they belong to the host. */
+    std::vector<std::pair<juce::String, juce::String>> shortcuts() const
+    {
+        std::vector<std::pair<juce::String, juce::String>> list;
+        if (audioPanel != nullptr)
+            list = { { "Space", "Mute" }, { "T", "Tuner" }, { "Ctrl+Z / Y", "Undo, redo" },
+                     { "Ctrl+S", "Save preset" }, { "Page Up / Dn", "Presets" } };
+        list.push_back ({ "Shift+drag", "Fine control" });
+        list.push_back ({ "Right click", "Knob menu" });
+        return list;
+    }
 
     void updateAudioInfo()
     {
@@ -186,7 +218,7 @@ private:
     juce::Slider referenceSlider;
     juce::TextButton doneButton, setupButton;
 
-    juce::Rectangle<int> titleArea, audioHeading, audioInfoArea, audioNote, tunerHeading, referenceLabel, aboutHeading,
+    juce::Rectangle<int> titleArea, audioHeading, audioInfoArea, audioNote, tunerHeading, referenceLabel, aboutHeading, shortcutsHeading, shortcutsArea,
                          startupHeading, startMutedLabel, startMutedHint;
     std::array<juce::Rectangle<int>, 5> aboutLines;
     int dividerX = 0;

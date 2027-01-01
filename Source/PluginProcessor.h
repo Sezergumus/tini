@@ -5,15 +5,17 @@
 #include "DSP/StereoDelay.h"
 #include "DSP/NamEngine.h"
 #include "DSP/PitchDetector.h"
+#include "DSP/SampleFifo.h"
 #include "PedalCatalog.h"
 #include "NamMetadata.h"
 #include "PresetManager.h"
 #include "SetupHistory.h"
+#include "SavedValues.h"
 
 //==============================================================================
 /**
 */
-class TiniAudioProcessor  : public juce::AudioProcessor
+class TiniAudioProcessor  : public juce::AudioProcessor, public SavedValues
 {
 public:
     //==============================================================================
@@ -86,7 +88,7 @@ public:
     // 1) copied into a lock-free FIFO that the UI reads, and the output can be muted. Nothing runs
     // while the tuner is closed.
     void setTunerActive(bool on);
-    bool isTunerActive() const { return tunerActive.load(); }
+    bool isTunerActive() const { return tunerSamples.isActive(); }
     void setTunerMute(bool on) { tunerMute.store(on); }
     bool isTunerMuted() const { return tunerMute.load(); }
 
@@ -95,7 +97,18 @@ public:
     void setTunerMuteDefault(bool on) { tunerMuteDefault.store(on); }
 
     /** Message thread: moves up to `maxSamples` of the newest input (oldest first) into `dest`. */
-    int readTunerSamples(float* dest, int maxSamples);
+    int readTunerSamples(float* dest, int maxSamples) { return tunerSamples.read(dest, maxSamples); }
+
+    /** What leaves the amp after its tone controls, for the graph of the Amp page (on only while that page shows). */
+    SampleFifo ampSpectrum;
+
+    // The tone controls of the amp: 0..10 is -15..+15 dB. The Amp page draws its curve from the same filters.
+    static constexpr std::array<float, 3> toneHz { 250.0f, 1000.0f, 4000.0f };
+    static constexpr float toneRangeDb = 15.0f;
+    static float toneDb(float knob) { return juce::jmap(knob, 0.0f, 10.0f, -toneRangeDb, toneRangeDb); }
+    using ToneFilters = std::array<juce::dsp::IIR::Coefficients<float>::Ptr, 3>;
+    static juce::dsp::IIR::Coefficients<float>::Ptr makeToneFilter(int band, double sampleRate, float db);
+    static ToneFilters makeToneFilters(double sampleRate, const std::array<float, 3>& knobs);
 
     //==========================================================================
     // Output mute of the standalone (never on by itself inside a DAW). The chain keeps running, so the
@@ -138,6 +151,8 @@ public:
 
     /** Index in `presets` of the preset that was loaded last, or -1 for an untitled setup. */
     int getCurrentPresetIndex() const;
+
+    std::optional<float> getSavedValue (const juce::String& parameterID) const override;
 
     /** True if something was changed since the current preset was loaded. */
     bool isPresetModified() const;
@@ -211,11 +226,8 @@ private:
 
     std::atomic<float> tunerReferenceHz{ 440.0f };
 
-    static constexpr int tunerFifoSize = 32768;
-    juce::AbstractFifo tunerFifo { tunerFifoSize };
-    std::array<float, tunerFifoSize> tunerBuffer {};
-    std::atomic<bool> tunerActive { false }, tunerMute { false }, tunerMuteDefault { true };
-    void pushTunerSamples(const float* samples, int numSamples);
+    SampleFifo tunerSamples;
+    std::atomic<bool> tunerMute { false }, tunerMuteDefault { true };
 
     juce::String currentPresetName; // empty = untitled
     int currentProgram = 0;         // factory preset last reported to the host
@@ -232,7 +244,7 @@ private:
 	// ProcessorDuplicator keeps one filter state per channel (a bare IIR::Filter is mono).
 	using EqBand = juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>, juce::dsp::IIR::Coefficients<float>>;
 	juce::dsp::ProcessorChain<EqBand, EqBand, EqBand> eqChain;
-	float lastLowDb = 1000.0f, lastMidDb = 1000.0f, lastHighDb = 1000.0f;
+	std::array<float, 3> lastToneDb { 1000.0f, 1000.0f, 1000.0f };
 
     // One processor per pedal copy (index = copy). A pedal only runs while its "added" and "on"
     // parameters are true.

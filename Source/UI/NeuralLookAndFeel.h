@@ -207,7 +207,7 @@ public:
         auto c        = bounds.getCentre();
 
         const float trackW  = juce::jmax (4.0f, diameter * 0.085f);
-        const float outerR  = diameter * 0.5f - trackW * 0.4f;   // room for the glow of the head
+        const float outerR  = diameter * 0.5f - trackW * 0.4f - 2.5f;   // room for the glow of the head and the mark of the preset
         const float arcR    = outerR - trackW * 0.5f;
         const float bodyR   = outerR - trackW * 2.0f;
         const float angle   = startAngle + pos * (endAngle - startAngle);
@@ -222,18 +222,24 @@ public:
 
         const auto to = hot ? colour.brighter (0.12f) : colour;
 
-        if (pos > 0.002f)
+        // a knob whose middle does nothing ("bipolar") fills from the middle to either side
+        const bool  bipolar   = slider.getProperties()["bipolar"];
+        const float fillStart = bipolar ? (startAngle + endAngle) * 0.5f : startAngle;
+        const float sweep     = angle - fillStart;
+
+        if (std::abs (sweep) > 0.01f)
         {
             // JUCE has no conic gradient: the arc is drawn in short pieces, each a step further along
             const auto from = Theme::light (colour);
-            const int steps = juce::jmax (2, (int) std::ceil ((angle - startAngle) / 0.07f));
+            const int steps = juce::jmax (2, (int) std::ceil (std::abs (sweep) / 0.07f));
 
             for (int i = 0; i < steps; ++i)
             {
-                const float a0 = startAngle + (angle - startAngle) * (float) i / (float) steps;
-                const float a1 = startAngle + (angle - startAngle) * (float) (i + 1) / (float) steps;
+                const float a0 = fillStart + sweep * (float) i / (float) steps;
+                const float a1 = fillStart + sweep * (float) (i + 1) / (float) steps;
+                const float end = sweep > 0.0f ? juce::jmin (angle, a1 + 0.012f) : juce::jmax (angle, a1 - 0.012f);
                 juce::Path piece;
-                piece.addCentredArc (c.x, c.y, arcR, arcR, 0.0f, a0, juce::jmin (angle, a1 + 0.012f), true);
+                piece.addCentredArc (c.x, c.y, arcR, arcR, 0.0f, a0, end, true);
                 g.setColour (from.interpolatedWith (to, (float) (i + 1) / (float) steps));
                 g.strokePath (piece, juce::PathStrokeType (trackW, juce::PathStrokeType::curved,
                                                            i == 0 ? juce::PathStrokeType::rounded : juce::PathStrokeType::butt));
@@ -248,6 +254,15 @@ public:
             juce::DropShadow (to.withAlpha (0.6f), (int) (trackW * 1.4f), {}).drawForPath (g, cap);
             g.setColour (to);
             g.fillPath (cap);
+        }
+
+        // a small mark outside the ring: where the loaded preset has this knob (only while it stands elsewhere)
+        if (const auto saved = slider.getProperties()["saved"]; ! saved.isVoid() && std::abs ((float) saved - pos) > 0.005f)
+        {
+            const float a = startAngle + (float) saved * (endAngle - startAngle);
+            const juce::Point<float> out (std::sin (a), -std::cos (a));
+            g.setColour (Theme::textHi);
+            g.drawLine ({ c + out * (outerR + 1.0f), c + out * (diameter * 0.5f + 1.5f) }, 2.0f);
         }
 
         // --- dial ----------------------------------------------------------------

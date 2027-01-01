@@ -145,7 +145,7 @@ void TiniAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 	spec.numChannels = getTotalNumOutputChannels();
 
 	eqChain.prepare(spec);
-	lastLowDb = lastMidDb = lastHighDb = 1000.0f; // force coefficient refresh
+	lastToneDb.fill(1000.0f); // force coefficient refresh
 
 	cabSimulator.prepare(spec);
 	cabLowCut.prepare(spec);
@@ -242,9 +242,9 @@ void TiniAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
 
 	storePeakMax(inputPeak, buffer.getMagnitude(0, buffer.getNumSamples()));
 
-    const bool tunerOn = tunerActive.load(std::memory_order_relaxed);
+    const bool tunerOn = tunerSamples.isActive();
     if (tunerOn && buffer.getNumChannels() > 0)
-        pushTunerSamples(buffer.getReadPointer(0), buffer.getNumSamples());
+        tunerSamples.push(buffer.getReadPointer(0), buffer.getNumSamples());
 
 	// 2. JUCE DSP AUDIO BLOCK
     juce::dsp::AudioBlock<float> block(buffer);
@@ -455,29 +455,40 @@ void TiniAudioProcessor::processAmp (juce::AudioBuffer<float>& buffer,
     }
 
     // EQ
-    const float lowDb  = juce::jmap(apvts.getRawParameterValue("LOW")->load(),  0.0f, 10.0f, -15.0f, 15.0f);
-    const float midDb  = juce::jmap(apvts.getRawParameterValue("MID")->load(),  0.0f, 10.0f, -15.0f, 15.0f);
-    const float highDb = juce::jmap(apvts.getRawParameterValue("HIGH")->load(), 0.0f, 10.0f, -15.0f, 15.0f);
-
-    const auto sr = getSampleRate();
-
-    if (lowDb != lastLowDb)
+    auto updateBand = [this] (int band, const char* id, EqBand& filter)
     {
-        *eqChain.get<0>().state = *juce::dsp::IIR::Coefficients<float>::makeLowShelf(sr, 250.0f, 0.707f, juce::Decibels::decibelsToGain(lowDb));
-        lastLowDb = lowDb;
-    }
-    if (midDb != lastMidDb)
-    {
-        *eqChain.get<1>().state = *juce::dsp::IIR::Coefficients<float>::makePeakFilter(sr, 1000.0f, 0.707f, juce::Decibels::decibelsToGain(midDb));
-        lastMidDb = midDb;
-    }
-    if (highDb != lastHighDb)
-    {
-        *eqChain.get<2>().state = *juce::dsp::IIR::Coefficients<float>::makeHighShelf(sr, 4000.0f, 0.707f, juce::Decibels::decibelsToGain(highDb));
-        lastHighDb = highDb;
-    }
+        const float db = toneDb(apvts.getRawParameterValue(id)->load());
+        if (db != lastToneDb[(size_t) band])
+        {
+            *filter.state = *makeToneFilter(band, getSampleRate(), db);
+            lastToneDb[(size_t) band] = db;
+        }
+    };
+    updateBand(0, "LOW", eqChain.get<0>());
+    updateBand(1, "MID", eqChain.get<1>());
+    updateBand(2, "HIGH", eqChain.get<2>());
 
     eqChain.process(context);
+
+    if (ampSpectrum.isActive() && buffer.getNumChannels() > 0)
+        ampSpectrum.push(buffer.getReadPointer(0), buffer.getNumSamples());
+}
+
+juce::dsp::IIR::Coefficients<float>::Ptr TiniAudioProcessor::makeToneFilter (int band, double sampleRate, float db)
+{
+    using Coefficients = juce::dsp::IIR::Coefficients<float>;
+    const float hz = toneHz[(size_t) band], gain = juce::Decibels::decibelsToGain(db);
+    return band == 0 ? Coefficients::makeLowShelf(sampleRate, hz, 0.707f, gain)
+         : band == 1 ? Coefficients::makePeakFilter(sampleRate, hz, 0.707f, gain)
+                     : Coefficients::makeHighShelf(sampleRate, hz, 0.707f, gain);
+}
+
+TiniAudioProcessor::ToneFilters TiniAudioProcessor::makeToneFilters (double sampleRate, const std::array<float, 3>& knobs)
+{
+    ToneFilters filters;
+    for (int band = 0; band < 3; ++band)
+        filters[(size_t) band] = makeToneFilter(band, sampleRate, toneDb(knobs[(size_t) band]));
+    return filters;
 }
 
 void TiniAudioProcessor::processCab (juce::dsp::ProcessContextReplacing<float>& context)
@@ -523,53 +534,9 @@ void TiniAudioProcessor::setChainOrder (const PedalCatalog::ChainOrder& order)
 //==============================================================================
 void TiniAudioProcessor::setTunerActive (bool on)
 {
-    if (on)
-    {
-        // start from fresh input: throw away what a previous tuner session left in the FIFO
-        while (tunerFifo.getNumReady() > 0)
-            tunerFifo.finishedRead(tunerFifo.getNumReady());
-    }
-    else
-    {
+    if (! on)
         tunerMute.store(false);
-    }
-
-    tunerActive.store(on);
-}
-
-void TiniAudioProcessor::pushTunerSamples (const float* samples, int numSamples)
-{
-    const int n = juce::jmin(numSamples, tunerFifo.getFreeSpace());   // the newest samples are dropped when the UI is behind
-    if (n <= 0)
-        return;
-
-    int start1, size1, start2, size2;
-    tunerFifo.prepareToWrite(n, start1, size1, start2, size2);
-
-    if (size1 > 0)
-        std::copy(samples, samples + size1, tunerBuffer.begin() + start1);
-    if (size2 > 0)
-        std::copy(samples + size1, samples + size1 + size2, tunerBuffer.begin() + start2);
-
-    tunerFifo.finishedWrite(size1 + size2);
-}
-
-int TiniAudioProcessor::readTunerSamples (float* dest, int maxSamples)
-{
-    const int n = juce::jmin(maxSamples, tunerFifo.getNumReady());
-    if (n <= 0)
-        return 0;
-
-    int start1, size1, start2, size2;
-    tunerFifo.prepareToRead(n, start1, size1, start2, size2);
-
-    if (size1 > 0)
-        std::copy(tunerBuffer.begin() + start1, tunerBuffer.begin() + start1 + size1, dest);
-    if (size2 > 0)
-        std::copy(tunerBuffer.begin() + start2, tunerBuffer.begin() + start2 + size2, dest + size1);
-
-    tunerFifo.finishedRead(size1 + size2);
-    return size1 + size2;
+    tunerSamples.setActive(on);
 }
 
 //==============================================================================
@@ -725,6 +692,18 @@ bool TiniAudioProcessor::deletePreset (int index)
 int TiniAudioProcessor::getCurrentPresetIndex() const
 {
     return currentPresetName.isEmpty() ? -1 : presets.indexOf (currentPresetName);
+}
+
+std::optional<float> TiniAudioProcessor::getSavedValue (const juce::String& parameterID) const
+{
+    const int index = getCurrentPresetIndex();
+    const auto* param = apvts.getParameter (parameterID);
+    if (index < 0 || param == nullptr || PresetManager::isRigSetting (parameterID))
+        return {};
+
+    const auto& values = presets.get (index).values;
+    const auto it = values.find (parameterID);
+    return it != values.end() ? it->second : param->convertFrom0to1 (param->getDefaultValue());
 }
 
 bool TiniAudioProcessor::isPresetModified() const

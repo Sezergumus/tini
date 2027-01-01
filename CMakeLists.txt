@@ -95,9 +95,11 @@ target_sources(Tini PRIVATE
     Source/DropoutWatch.h
     Source/PresetManager.h
     Source/SetupHistory.h
+    Source/SavedValues.h
     Source/DSP/StereoDelay.h
     Source/DSP/DefaultCab.h
     Source/DSP/CabResponse.h
+    Source/DSP/SampleFifo.h
     Source/DSP/NamEngine.h
     Source/LibraryPaths.h
     Source/NamMetadata.h
@@ -117,6 +119,7 @@ target_sources(Tini PRIVATE
     Source/UI/SetupPage.h
     Source/UI/NamGuide.h
     Source/UI/PedalGraphs.h
+    Source/UI/AmpGraph.h
     Source/UI/AudioPanel.h
     Source/UI/MuteControls.h
     Source/UI/TunerView.h

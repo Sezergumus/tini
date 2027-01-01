@@ -2,6 +2,7 @@
 
 #include "Theme.h"
 #include "Icons.h"
+#include "../SavedValues.h"
 
 //==============================================================================
 /** The line under a knob. Shows the knob's name, and its value while the knob is hovered or
@@ -52,9 +53,62 @@ public:
 };
 
 //==============================================================================
+/** The rotary itself: Shift while dragging turns it ten times finer, the right button opens a menu instead of
+    turning it. */
+class KnobSlider : public juce::Slider
+{
+public:
+    std::function<void()> onMenu;
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        menuPress = e.mods.isPopupMenu();
+        if (menuPress)
+        {
+            if (onMenu)
+                onMenu();
+            return;
+        }
+        last = virtualPos = e.position;
+        juce::Slider::mouseDown (e);
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (menuPress)
+            return;
+
+        // the slider follows a pointer that moves slower than the real one: Shift can come and go without a jump
+        virtualPos += (e.position - last) * (e.mods.isShiftDown() ? 0.1f : 1.0f);
+        last = e.position;
+        juce::Slider::mouseDrag (e.withNewPosition (virtualPos));
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (! menuPress)
+            juce::Slider::mouseUp (e);
+        menuPress = false;
+    }
+
+    void mouseDoubleClick (const juce::MouseEvent& e) override
+    {
+        if (! e.mods.isPopupMenu())
+            juce::Slider::mouseDoubleClick (e);
+    }
+
+private:
+    juce::Point<float> last, virtualPos;
+    bool menuPress = false;
+};
+
+/** What the menu of a knob can do (see LabeledKnob::perform). */
+enum class KnobAction { type = 1, resetToDefault, backToSaved, copy, paste };
+
+//==============================================================================
 /** Flat rotary knob bound to a parameter. The name and the value are written below it.
-    Double-click resets to the default (done by the
-    parameter attachment), a click on the value lets you type one. */
+    Double-click resets to the default (done by the parameter attachment), a click on the value lets you type
+    one, a right click opens a menu with both and with the value of the loaded preset. */
 class LabeledKnob : public juce::Component
 {
 public:
@@ -80,6 +134,7 @@ public:
         };
         slider.onDragStart = [this] { dragging = true; };   // (the wheel and a double click count as drags too)
         slider.onDragEnd   = [this] { dragging = false; };
+        slider.onMenu = [this] { showMenu(); };
         addAndMakeVisible (slider);
 
         caption.onTextChange = [this]
@@ -102,7 +157,100 @@ public:
     void attach (juce::AudioProcessorValueTreeState& apvts, const juce::String& paramID)
     {
         attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, paramID, slider);
+        parameter = apvts.getParameter (paramID);
+        savedValues = dynamic_cast<SavedValues*> (&apvts.processor);
+
+        // a range like -12 to +12 dB has its "nothing" in the middle
+        const auto range = slider.getRange();
+        if (std::abs (range.getStart() + range.getEnd()) < 1.0e-6)
+            setBipolar();
         updateCaption();
+        refreshSaved();
+    }
+
+    /** The middle of the knob does nothing: the ring fills from there. */
+    void setBipolar()
+    {
+        slider.getProperties().set ("bipolar", true);
+        slider.repaint();
+    }
+
+    /** Called from the UI timer: the mark of the preset's value follows preset changes. */
+    void refreshSaved()
+    {
+        const auto value = savedValue();
+        const juce::var mark = value ? juce::var (slider.valueToProportionOfLength (*value)) : juce::var();
+        if (slider.getProperties()["saved"] != mark)
+        {
+            slider.getProperties().set ("saved", mark);
+            slider.repaint();
+        }
+    }
+
+    //==========================================================================
+    // The menu of the knob
+
+    bool canPerform (KnobAction action) const
+    {
+        switch (action)
+        {
+            case KnobAction::backToSaved: return savedValue().has_value() && std::abs (*savedValue() - slider.getValue()) > 1.0e-4;
+            case KnobAction::paste:       return clipboard().has_value();
+            default:                      return true;
+        }
+    }
+
+    void perform (KnobAction action)
+    {
+        if (! canPerform (action))
+            return;
+
+        switch (action)
+        {
+            case KnobAction::type:           caption.showEditor(); break;
+            case KnobAction::resetToDefault: edit (slider.getDoubleClickReturnValue()); break;
+            case KnobAction::backToSaved:    edit (*savedValue()); break;
+            case KnobAction::copy:           clipboard() = slider.getValue(); break;
+            case KnobAction::paste:          edit (*clipboard()); break;
+        }
+    }
+
+    void showMenu()
+    {
+        auto text = [this] (double value) { return format ? format (value) : Theme::number (value, decimalPlaces) + unit; };
+
+        juce::PopupMenu menu;
+        auto add = [&] (KnobAction action, const juce::String& name, const juce::String& value = {})
+        {
+            juce::PopupMenu::Item item (name);
+            item.itemID = (int) action;
+            item.isEnabled = canPerform (action);
+            item.shortcutKeyDescription = value;
+            menu.addItem (item);
+        };
+
+        add (KnobAction::type, "Type a value");
+        add (KnobAction::resetToDefault, "Reset to default", text (slider.getDoubleClickReturnValue()));
+        add (KnobAction::backToSaved, "Back to saved value", savedValue() ? text (*savedValue()) : juce::String());
+        menu.addSeparator();
+        add (KnobAction::copy, "Copy value");
+        add (KnobAction::paste, "Paste value");
+
+        // automation and the like, if the host offers a menu for its parameters
+        if (auto* editor = findParentComponentOfClass<juce::AudioProcessorEditor>(); editor != nullptr && parameter != nullptr)
+            if (auto* host = editor->getHostContext())
+                if (const auto hostMenu = host->getContextMenuForParameter (parameter))
+                {
+                    menu.addSeparator();
+                    menu.addSubMenu ("Host", hostMenu->getEquivalentPopupMenu());
+                }
+
+        Theme::styleMenu (menu, *this);
+        menu.showMenuAsync (Theme::menuAtMouse (*this), [safe = juce::Component::SafePointer<LabeledKnob> (this)] (int choice)
+        {
+            if (safe != nullptr && choice > 0 && choice <= (int) KnobAction::paste)
+                safe->perform ((KnobAction) choice);
+        });
     }
 
     /** Custom text for the value (e.g. "12.5 kHz") and how typed text is read back. */
@@ -152,9 +300,29 @@ public:
         return format ? format (slider.getValue()) : Theme::number (slider.getValue(), decimalPlaces) + unit;
     }
 
-    juce::Slider slider;
+    KnobSlider slider;
 
 private:
+    /** A change made by the user without dragging. */
+    void edit (double value)
+    {
+        slider.setValue (value, juce::sendNotificationSync);
+        if (onEdited)
+            onEdited();
+    }
+
+    std::optional<float> savedValue() const
+    {
+        return savedValues != nullptr && parameter != nullptr ? savedValues->getSavedValue (parameter->paramID) : std::nullopt;
+    }
+
+    /** One clipboard for all knobs; a pasted value is brought into the range of the knob it lands on. */
+    static std::optional<double>& clipboard()
+    {
+        static std::optional<double> value;
+        return value;
+    }
+
     void updateCaption()
     {
         if (! caption.isBeingEdited())
@@ -170,6 +338,8 @@ private:
     std::function<double (const juce::String&)> parse;
     KnobCaption caption;
     juce::Rectangle<int> nameArea;
+    juce::RangedAudioParameter* parameter = nullptr;
+    SavedValues* savedValues = nullptr;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
 };
 

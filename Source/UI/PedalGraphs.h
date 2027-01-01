@@ -12,6 +12,20 @@ inline void drawGraphField (juce::Graphics& g, juce::Rectangle<float> r)
     g.fillRoundedRectangle (r, 12.0f);
 }
 
+/** Lines at 100 Hz, 1 kHz and 10 kHz for a graph over 20 Hz to 20 kHz. */
+inline void drawFrequencyGrid (juce::Graphics& g, juce::Rectangle<float> r)
+{
+    g.setFont (Theme::ui (12.0f));
+    for (const auto& [hz, text] : { std::pair { 100.0f, "100 Hz" }, std::pair { 1000.0f, "1 kHz" }, std::pair { 10000.0f, "10 kHz" } })
+    {
+        const float x = r.getX() + CabResponse::unitOf (hz) * r.getWidth();
+        g.setColour (juce::Colours::white.withAlpha (0.10f));
+        g.fillRect (x, r.getY(), 1.0f, r.getHeight());
+        g.setColour (Theme::textLo);
+        g.drawText (text, juce::Rectangle<float> (x + 6.0f, r.getBottom() - 20.0f, 60.0f, 14.0f), juce::Justification::centredLeft, false);
+    }
+}
+
 /** The white point of a graph that can be dragged. */
 inline void drawGraphHandle (juce::Graphics& g, juce::Point<float> centre, bool hot)
 {
@@ -260,15 +274,7 @@ public:
         clip.addRoundedRectangle (r, 12.0f);
         g.reduceClipRegion (clip);
 
-        g.setFont (Theme::ui (12.0f));
-        for (const auto& [hz, text] : { std::pair { 100.0f, "100 Hz" }, std::pair { 1000.0f, "1 kHz" }, std::pair { 10000.0f, "10 kHz" } })
-        {
-            const float x = xOf (hz);
-            g.setColour (juce::Colours::white.withAlpha (0.10f));
-            g.fillRect (x, r.getY(), 1.0f, r.getHeight());
-            g.setColour (Theme::textLo);
-            g.drawText (text, juce::Rectangle<float> (x + 6.0f, r.getBottom() - 20.0f, 60.0f, 14.0f), juce::Justification::centredLeft, false);
-        }
+        drawFrequencyGrid (g, r);
 
         const auto line = pathOf (curve);
         auto area = line;

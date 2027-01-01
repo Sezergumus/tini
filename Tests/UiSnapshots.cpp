@@ -189,6 +189,76 @@ static void checkGraphsAndGuides (const juce::File& dir)
     wait (50);
     report (page->currentNote() == 0 && std::abs (p.getDelayTimeMs (delay) - 700.0f) < 1.0f, "turning the Time knob takes the delay off the tempo");
 
+    // knobs: fine dragging, the menu, the mark of the preset's value
+    {
+        p.loadPreset (p.presets.indexOf ("Warm Crunch"));
+        bar.select (PedalCatalog::ampItem);
+        wait (150);
+        auto& drive = blocks.getAmpPage().getDriveKnob();
+        auto& slider = drive.slider;
+        const auto source = juce::Desktop::getInstance().getMainMouseSource();
+        const auto now = juce::Time::getCurrentTime();
+        auto dragUp = [&] (float pixels, bool shift)
+        {
+            const juce::ModifierKeys mods (juce::ModifierKeys::leftButtonModifier | (shift ? juce::ModifierKeys::shiftModifier : 0));
+            const juce::Point<float> from (40.0f, 40.0f);
+            auto event = [&] (float up) { const auto at = from.translated (0.0f, -up); return juce::MouseEvent (source, at, mods, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &slider, &slider, now, from, now, 1, up > 0.0f); };
+            const double before = slider.getValue();
+            slider.mouseDown (event (0.0f));
+            for (float up = 5.0f; up <= pixels; up += 5.0f)
+                slider.mouseDrag (event (up));
+            slider.mouseUp (event (pixels));
+            return slider.getValue() - before;
+        };
+        report (std::abs ((float) drive.slider.getProperties()["saved"] - (float) slider.valueToProportionOfLength (42.0)) < 0.001f, "the knob knows the value of its preset");
+        const double coarse = dragUp (60.0f, false);
+        drive.perform (KnobAction::backToSaved);
+        report (std::abs (get ("DRIVE") - 42.0f) < 0.01f, "Back to saved value");
+        const double fine = dragUp (60.0f, true);
+        report (coarse > 5.0 && std::abs (fine * 10.0 - coarse) < coarse * 0.1, "Shift turns a knob ten times finer (" + juce::String (coarse, 2) + " / " + juce::String (fine, 2) + ")");
+        drive.perform (KnobAction::resetToDefault);
+        report (std::abs (get ("DRIVE") - 50.0f) < 0.01f, "Reset to default");
+        drive.perform (KnobAction::copy);
+        setParam (p, "DRIVE", 80.0f);
+        wait (50);
+        drive.perform (KnobAction::paste);
+        report (std::abs (get ("DRIVE") - 50.0f) < 0.01f, "Copy and paste a value");
+        setParam (p, "DRIVE", 75.0f);
+        setParam (p, "MID", 2.0f);
+        wait (100);
+        for (int i = 0; i < 12; ++i)
+        {
+            feedSine (p);   // 196 Hz
+            wait (20);
+        }
+        shot ("new_amp_knobs.png");
+        auto& tone = blocks.getAmpPage().getToneCurve();
+        {
+            int loudest = 0;
+            for (int i = 1; i < SpectrumLine::numPoints; ++i)
+                if (tone.getSpectrum().at (i) > tone.getSpectrum().at (loudest))
+                    loudest = i;
+            report (std::abs (SpectrumLine::pointHz (loudest) / 196.0f - 1.0f) < 0.08f, "the spectrum peaks at the note that plays (" + juce::String (SpectrumLine::pointHz (loudest), 0) + " Hz)");
+
+            const auto from = tone.handleCentre (1);
+            const auto to = from.withY ((float) tone.getHeight() * 0.25f);   // half way to the top: +9 dB
+            auto event = [&] (juce::Point<float> at) { return juce::MouseEvent (source, at, juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &tone, &tone, now, from, now, 1, true); };
+            tone.mouseDown (event (from));
+            tone.mouseDrag (event (to));
+            tone.mouseUp (event (to));
+            wait (50);
+            report (std::abs (get ("MID") - 8.0f) < 0.05f, "dragging the middle point sets Mid (" + juce::String (get ("MID"), 2) + ")");
+            report (std::abs (tone.levelAt (1000.0f) - 9.0f) < 0.6f, "...and the curve goes through it");
+            shot ("new_tone_drag.png");
+        }
+        bar.select (cabBlock);
+        report (! p.ampSpectrum.isActive(), "the spectrum rests while the Amp page is closed");
+        bar.select (PedalCatalog::ampItem);
+        slider.onMenu();
+        report (juce::PopupMenu::dismissAllActiveMenus(), "a right click opens the knob's menu");
+        wait (100);
+    }
+
     // cab curve
     bar.select (cabBlock);
     setParam (p, "CAB_LOWCUT", 90.0f);
