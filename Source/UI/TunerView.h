@@ -139,7 +139,7 @@ public:
         g.setColour (Theme::green.withAlpha (0.28f));
         g.fillRoundedRectangle (juce::Rectangle<float> (midX - inTuneCents * unit, strip.getCentreY() - 2.0f, inTuneCents * 2.0f * unit, 4.0f), 2.0f);
 
-        g.setFont (Theme::ui (11.0f));
+        g.setFont (Theme::ui (12.0f));
         for (int c = -50; c <= 50; c += 25)
         {
             const float x = midX + (float) c * unit;

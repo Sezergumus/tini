@@ -26,8 +26,11 @@
     an impulse response into the cab.
 
     In the standalone the header is also the title bar: dragging it moves the window, a double click
-    fits it to the screen, and minimise / fit / close buttons sit at its right end (StandaloneHooks). */
-class MainView : public juce::Component, public juce::FileDragAndDropTarget, private juce::Timer
+    fits it to the screen, and minimise / fit / close buttons sit at its right end (StandaloneHooks).
+
+    Keyboard shortcuts work in the standalone only, a DAW needs these keys itself: see handleShortcut(). */
+class MainView : public juce::Component, public juce::FileDragAndDropTarget,
+                 private juce::KeyListener, private juce::Timer
 {
 public:
     explicit MainView (TiniAudioProcessor& p)
@@ -58,7 +61,31 @@ public:
         gearButton.onClick = [this] { toggleSettings(); };
         addAndMakeVisible (gearButton);
 
-        if (StandaloneHooks::controller().available())
+        undoButton.onClick = [this] { processor.history.undo(); };
+        redoButton.onClick = [this] { processor.history.redo(); };
+        addAndMakeVisible (undoButton);
+        addAndMakeVisible (redoButton);
+
+        slotA.onClick = [this] { if (slotA.getToggleState()) processor.history.switchTo (0); };
+        slotB.onClick = [this] { if (slotB.getToggleState()) processor.history.switchTo (1); };
+        for (auto* b : { &slotA, &slotB })
+        {
+            b->setTooltip ("Compare two versions of your sound");
+            addAndMakeVisible (b);
+        }
+
+        muteBanner.onUnmute = [this] { processor.setOutputMuted (false); };
+        addChildComponent (muteBanner);
+        startedMuted = standalone && processor.isOutputMuted();
+
+        setShortcutTooltip (undoButton, "Undo", "Ctrl+Z");
+        setShortcutTooltip (redoButton, "Redo", "Ctrl+Y");
+        setShortcutTooltip (footer.getTunerButton(), "Tuner", "T");
+        setShortcutTooltip (presetBar.getSaveButton(), "Save as a preset", "Ctrl+S");
+        setShortcutTooltip (presetBar.getPrevButton(), "Previous preset", "Page Up");
+        setShortcutTooltip (presetBar.getNextButton(), "Next preset", "Page Down");
+
+        if (standalone)
         {
             minimiseButton.onClick = [] { if (auto& f = StandaloneHooks::controller().minimise) f(); };
             maximiseButton.onClick = [] { if (auto& f = StandaloneHooks::controller().toggleMaximise) f(); };
@@ -91,6 +118,8 @@ public:
     ~MainView() override
     {
         stopTimer();
+        if (keySource != nullptr)
+            keySource->removeKeyListener (this);
         setLookAndFeel (nullptr);
     }
 
@@ -135,6 +164,17 @@ public:
             auto tabs = juce::Rectangle<int> (margin + 72, 0, getWidth(), headerH);
             rigTab.setBounds (tabs.removeFromLeft (rigTab.getIdealWidth()));
             libraryTab.setBounds (tabs.removeFromLeft (libraryTab.getIdealWidth()));
+            tabs.removeFromLeft (16);
+            undoButton.setBounds (tabs.removeFromLeft (IconButton::size).withSizeKeepingCentre (IconButton::size, IconButton::size));
+            tabs.removeFromLeft (4);
+            redoButton.setBounds (tabs.removeFromLeft (IconButton::size).withSizeKeepingCentre (IconButton::size, IconButton::size));
+        }
+
+        // A / B right of the place of the Save button
+        {
+            auto ab = juce::Rectangle<int> (presetBar.getX() + presetBar.getSaveButton().getRight() + 20, 0, getWidth(), headerH);
+            slotA.setBounds (ab.removeFromLeft (slotA.getIdealWidth()));
+            slotB.setBounds (ab.removeFromLeft (slotB.getIdealWidth()));
         }
 
         auto b = getLocalBounds();
@@ -151,6 +191,9 @@ public:
             || (page == Page::library && overlay != BlockEditor::Overlay::none && overlay != BlockEditor::Overlay::addPedal))
             blockArea.setTop (chainArea.getY());
         blocks.setBounds (blockArea);
+
+        muteBanner.setBounds (juce::Rectangle<int> (MuteBanner::width, MuteBanner::height)
+                                  .withCentre ({ blockArea.getCentreX(), blockArea.getBottom() - 8 - MuteBanner::height / 2 }));
 
         // the Library takes the place of the chain strip and the block page
         library.setBounds (blockArea.withTop (chainArea.getY()));
@@ -170,6 +213,50 @@ public:
         blocks.closeOverlay();   // (updates the pages through onOverlayChanged when something was open)
         updatePages();
         resized();
+    }
+
+    //==========================================================================
+    /** Space mutes, T opens the tuner, Ctrl+Z / Ctrl+Y undo and redo, Ctrl+S saves, Page Up / Down step
+        through the presets. Returns false for any other key, and while text is being typed. */
+    bool handleShortcut (const juce::KeyPress& key)
+    {
+        if (dynamic_cast<juce::TextEditor*> (juce::Component::getCurrentlyFocusedComponent()) != nullptr)
+            return false;
+
+        // mute comes first: it has to work whatever is open
+        if (key == juce::KeyPress (juce::KeyPress::spaceKey))
+        {
+            processor.setOutputMuted (! processor.isOutputMuted());
+            return true;
+        }
+
+        if (juce::Component::getCurrentlyModalComponent() != nullptr)
+            return false;
+
+        const auto ctrl = juce::ModifierKeys::commandModifier;
+        if (key == juce::KeyPress ('t'))                              toggleTuner();
+        else if (key == juce::KeyPress ('z', ctrl, 0))                processor.history.undo();
+        else if (key == juce::KeyPress ('y', ctrl, 0)
+                 || key == juce::KeyPress ('z', ctrl | juce::ModifierKeys::shiftModifier, 0)) processor.history.redo();
+        else if (key == juce::KeyPress ('s', ctrl, 0))                { if (presetBar.getSaveButton().isVisible()) presetBar.showSaveDialog(); }
+        else if (key == juce::KeyPress (juce::KeyPress::pageUpKey))   presetBar.step (-1);
+        else if (key == juce::KeyPress (juce::KeyPress::pageDownKey)) presetBar.step (+1);
+        else return false;
+
+        return true;
+    }
+
+    /** Listens on the window, so the keys work wherever the last click was. */
+    void parentHierarchyChanged() override
+    {
+        auto* top = getTopLevelComponent();
+        if (! standalone || top == keySource.getComponent())
+            return;
+
+        if (keySource != nullptr)
+            keySource->removeKeyListener (this);
+        keySource = top;
+        top->addKeyListener (this);
     }
 
     //==========================================================================
@@ -297,6 +384,11 @@ public:
         blocks.getCabPage().irSlot.loadFile (file);
     }
 
+    IconButton& getUndoButton() { return undoButton; }
+    IconButton& getRedoButton() { return redoButton; }
+    TabButton& getSlotButton (int slot) { return slot == 0 ? slotA : slotB; }
+    MuteBanner& getMuteBanner() { return muteBanner; }
+
     GearButton& getGearButton() { return gearButton; }
     WindowButton& getMinimiseButton() { return minimiseButton; }
     WindowButton& getMaximiseButton() { return maximiseButton; }
@@ -326,10 +418,9 @@ private:
         g.drawText (name, nameArea, juce::Justification::centredLeft, false);
 
         // track of the page tabs (each tab paints its own pill on it)
-        const auto tabs = rigTab.getBounds().getUnion (libraryTab.getBounds()).toFloat()
-                              .withSizeKeepingCentre ((float) (rigTab.getWidth() + libraryTab.getWidth()), 32.0f);
         g.setColour (juce::Colour (0xff1c1c1e));
-        g.fillRoundedRectangle (tabs, 16.0f);
+        for (const auto& tabs : { rigTab.getBounds().getUnion (libraryTab.getBounds()), slotA.getBounds().getUnion (slotB.getBounds()) })
+            g.fillRoundedRectangle (tabs.toFloat().withSizeKeepingCentre ((float) tabs.getWidth(), 32.0f), 16.0f);
     }
 
     //==========================================================================
@@ -337,6 +428,18 @@ private:
     {
         presetBar.refresh();
         footer.refresh();
+
+        if (++historyTicks >= 6)   // ten times a second is plenty for undo
+        {
+            historyTicks = 0;
+            processor.history.poll (juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown());
+        }
+        undoButton.setEnabled (processor.history.canUndo());
+        redoButton.setEnabled (processor.history.canRedo());
+        (processor.history.getActiveSlot() == 0 ? slotA : slotB).setToggleState (true, juce::dontSendNotification);
+
+        startedMuted = startedMuted && processor.isOutputMuted();
+        muteBanner.setVisible (startedMuted && page == Page::rig && blocks.getOverlayKind() == BlockEditor::Overlay::none);
 
         if (library.isVisible())
             library.refresh();
@@ -353,8 +456,37 @@ private:
     }
 
     //==========================================================================
+    using juce::Component::keyPressed;
+    using juce::Component::keyStateChanged;
+
+    bool keyPressed (const juce::KeyPress& key, juce::Component*) override
+    {
+        // a held Space repeats: it must not flip the mute back and forth
+        if (key.isKeyCode (juce::KeyPress::spaceKey))
+        {
+            if (spaceHeld)
+                return true;
+            spaceHeld = handleShortcut (key);
+            return spaceHeld;
+        }
+        return handleShortcut (key);
+    }
+
+    bool keyStateChanged (bool, juce::Component*) override
+    {
+        spaceHeld = spaceHeld && juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::spaceKey);
+        return false;
+    }
+
+    void setShortcutTooltip (juce::Button& button, const juce::String& text, const juce::String& key)
+    {
+        button.setTooltip (standalone ? text + " (" + key + ")" : text);
+    }
+
+    //==========================================================================
     TiniAudioProcessor& processor;
     NeuralLookAndFeel laf;
+    const bool standalone = StandaloneHooks::controller().available();
 
     PresetBar presetBar;
     ChainBar chain;
@@ -365,10 +497,19 @@ private:
     Page page = Page::rig;
     TabButton rigTab { "Rig", 7000 }, libraryTab { "Library", 7000 };
 
+    IconButton undoButton { "undo", Icons::undo (false), {} }, redoButton { "redo", Icons::undo (true), {} };
+    TabButton slotA { "A", 7001 }, slotB { "B", 7001 };
+    int historyTicks = 0;
+
+    MuteBanner muteBanner;
+    bool startedMuted = false, spaceHeld = false;
+    juce::Component::SafePointer<juce::Component> keySource;
+
     GearButton gearButton;
     WindowButton minimiseButton { WindowButton::Kind::minimise },
                  maximiseButton { WindowButton::Kind::maximise },
                  closeButton    { WindowButton::Kind::close };
+    juce::TooltipWindow tooltips { this, 600 };
     juce::ComponentDragger dragger;
     bool dragging = false;
     bool dropHighlight = false;

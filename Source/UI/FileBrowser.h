@@ -487,7 +487,7 @@ public:
 
         const auto shownFolder = getFolder();
         g.setColour (Theme::textLo);
-        g.setFont (Theme::ui (11.0f));
+        g.setFont (Theme::ui (12.0f));
         g.drawText (shownFolder.isDirectory() ? shownFolder.getFullPathName() : juce::String ("No folder yet"),
                     pathArea.withTrimmedLeft (4), juce::Justification::centredLeft, true);
 
@@ -834,7 +834,7 @@ private:
             const auto pack = FileLibrary::packOf (file, kind);
             if (pack.isNotEmpty())
             {
-                const auto font = Theme::ui (11.0f);
+                const auto font = Theme::ui (12.0f);
                 const float w = juce::jmin (text.getWidth() * 0.4f, font.getStringWidthFloat (pack) + 2.0f);
                 g.setColour (Theme::textLo);
                 g.setFont (font);

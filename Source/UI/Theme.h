@@ -28,8 +28,9 @@ namespace Theme
 
     // Text (label / secondaryLabel / tertiaryLabel)
     inline const juce::Colour textHi       { 0xfff5f5f7 };
-    inline const juce::Colour textMid      { 0xff98989f };
-    inline const juce::Colour textLo       { 0xff636366 };
+    inline const juce::Colour textMid      { 0xffaeaeb2 };
+    inline const juce::Colour textLo       { 0xff8e8e93 };   // small print: still 4.5:1 or better on a card
+    inline const juce::Colour disabled     { 0xff636366 };
 
     // System colours (dark appearance)
     inline const juce::Colour accent       { 0xff0a84ff };   // systemBlue: everything generic

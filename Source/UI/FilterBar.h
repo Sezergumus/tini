@@ -191,7 +191,7 @@ private:
         g.drawText (option.label, text, juce::Justification::centredLeft, true);
 
         g.setColour (Theme::textLo);
-        g.setFont (Theme::ui (11.5f));
+        g.setFont (Theme::ui (12.0f));
         g.drawText (juce::String (option.count), countArea, juce::Justification::centredRight, false);
     }
 

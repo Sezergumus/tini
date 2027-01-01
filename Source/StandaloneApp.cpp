@@ -104,6 +104,10 @@ namespace
             hooks.isMaximised    = [this] { return mainWindow != nullptr && mainWindow->isFitted(); };
             hooks.deviceManager  = [this]() -> juce::AudioDeviceManager* { return mainWindow != nullptr ? &mainWindow->getDeviceManager() : nullptr; };
 
+            // JUCE's own input mute (and its yellow bar) is replaced by the output mute of the processor,
+            // which comes back on every start and leaves the input meter and the tuner working.
+            appProperties.getUserSettings()->setValue ("shouldMuteInput", false);
+
             mainWindow = std::make_unique<TiniWindow> (windowTitle, juce::Colour (0xff0f1113),
                                                        appProperties.getUserSettings(), config);
 

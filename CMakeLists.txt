@@ -93,6 +93,7 @@ target_sources(Tini PRIVATE
     Source/PedalCatalog.h
     Source/LatencyProbe.h
     Source/PresetManager.h
+    Source/SetupHistory.h
     Source/DSP/StereoDelay.h
     Source/DSP/DefaultCab.h
     Source/DSP/NamEngine.h
@@ -111,6 +112,8 @@ target_sources(Tini PRIVATE
     Source/UI/Footer.h
     Source/UI/HeaderButtons.h
     Source/UI/SettingsPage.h
+    Source/UI/AudioPanel.h
+    Source/UI/MuteControls.h
     Source/UI/TunerView.h
     Source/UI/FileBrowser.h
     Source/DSP/PitchDetector.h

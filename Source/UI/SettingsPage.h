@@ -4,28 +4,27 @@
 #include "../StandaloneHooks.h"
 #include "Theme.h"
 #include "AudioInfo.h"
+#include "AudioPanel.h"
+#include "Widgets.h"
 
 //==============================================================================
-/** The Settings page (the gear in the header): audio device in the standalone, the tuner's reference
-    pitch, and the version. It fills the whole area between the header and the footer (the chain strip
+/** The Settings page (the gear in the header): audio device and muted start in the standalone,
+    the tuner's reference pitch, and the version. It fills the whole area between the header and the footer (the chain strip
     is hidden meanwhile) until Done or the gear closes it. */
 class SettingsPage : public juce::Component, private juce::Timer
 {
 public:
-    explicit SettingsPage (TiniAudioProcessor& p) : processor (p)
+    explicit SettingsPage (TiniAudioProcessor& p) : processor (p), startMutedSwitch (Theme::green)
     {
         // Audio: the standalone owns the device; inside a DAW the host does.
         if (auto* manager = StandaloneHooks::controller().deviceManager ? StandaloneHooks::controller().deviceManager() : nullptr)
         {
-            audioSelector = std::make_unique<juce::AudioDeviceSelectorComponent> (*manager, 0, 2, 0, 2,
-                                                                                  false, false, true, false);
-            audioSelector->setItemHeight (28);
+            audioPanel = std::make_unique<AudioPanel> (*manager, processor);
+            addAndMakeVisible (*audioPanel);
 
-            // the selector sizes itself to its content, which can be taller than the page: scroll it
-            audioViewport.setViewedComponent (audioSelector.get(), false);
-            audioViewport.setScrollBarsShown (true, false);
-            audioViewport.setScrollBarThickness (8);
-            addAndMakeVisible (audioViewport);
+            startMutedSwitch.setToggleState (processor.getStartMuted(), juce::dontSendNotification);
+            startMutedSwitch.onClick = [this] { processor.setStartMuted (startMutedSwitch.getToggleState()); };
+            addAndMakeVisible (startMutedSwitch);
         }
 
         referenceSlider.setSliderStyle (juce::Slider::LinearHorizontal);
@@ -56,7 +55,8 @@ public:
 
     const juce::String& getAudioInfo() const { return audioInfo; }
 
-    bool hasAudioSelector() const { return audioSelector != nullptr; }
+    bool hasAudioSelector() const { return audioPanel != nullptr; }
+    ToggleSwitch& getStartMutedSwitch() { return startMutedSwitch; }
     juce::Slider& getReferenceSlider() { return referenceSlider; }
 
     void paint (juce::Graphics& g) override
@@ -73,14 +73,25 @@ public:
         };
 
         heading ("Audio", audioHeading);
-        g.setColour (Theme::textLo);
-        g.setFont (Theme::ui (12.0f));
-        g.drawText (audioInfo, audioInfoArea, juce::Justification::centredLeft, true);
-        if (audioSelector == nullptr)
+        if (audioPanel == nullptr)
         {
+            g.setColour (Theme::textLo);
+            g.setFont (Theme::ui (12.0f));
+            g.drawText (audioInfo, audioInfoArea, juce::Justification::centredLeft, true);
             g.setColour (Theme::textLo);
             g.setFont (Theme::ui (12.5f));
             g.drawText ("The host application manages the audio device.", audioNote, juce::Justification::topLeft, true);
+        }
+
+        if (audioPanel != nullptr)
+        {
+            heading ("Startup", startupHeading);
+            g.setColour (Theme::textHi);
+            g.setFont (Theme::ui (13.0f));
+            g.drawText ("Start muted", startMutedLabel, juce::Justification::centredLeft, false);
+            g.setColour (Theme::textLo);
+            g.setFont (Theme::ui (12.0f));
+            g.drawText ("The output stays off until you unmute it.", startMutedHint, juce::Justification::centredLeft, false);
         }
 
         heading ("Tuner", tunerHeading);
@@ -114,16 +125,23 @@ public:
         auto right = b.withTrimmedLeft (40);
 
         audioHeading = left.removeFromTop (24);
-        audioInfoArea = left.removeFromTop (20);
-        left.removeFromTop (8);
-        if (audioSelector == nullptr)
+        left.removeFromTop (6);
+        if (audioPanel == nullptr)
         {
+            audioInfoArea = left.removeFromTop (20);
             audioNote = left.removeFromTop (40);
         }
         else
         {
-            audioViewport.setBounds (left.withTrimmedRight (12));
-            audioSelector->setSize (audioViewport.getMaximumVisibleWidth(), 100);   // it sets its own height
+            audioPanel->setBounds (left.withTrimmedRight (12));
+
+            startupHeading = right.removeFromTop (24);
+            right.removeFromTop (6);
+            auto row = right.removeFromTop (28);
+            startMutedSwitch.setBounds (row.removeFromRight (44));
+            startMutedLabel = row;
+            startMutedHint = right.removeFromTop (18);
+            right.removeFromTop (28);
         }
 
         tunerHeading = right.removeFromTop (24);
@@ -153,12 +171,13 @@ private:
 
     TiniAudioProcessor& processor;
     juce::String audioInfo;
-    std::unique_ptr<juce::AudioDeviceSelectorComponent> audioSelector;
-    juce::Viewport audioViewport;
+    std::unique_ptr<AudioPanel> audioPanel;
+    ToggleSwitch startMutedSwitch;
     juce::Slider referenceSlider;
     juce::TextButton doneButton;
 
-    juce::Rectangle<int> titleArea, audioHeading, audioInfoArea, audioNote, tunerHeading, referenceLabel, aboutHeading;
+    juce::Rectangle<int> titleArea, audioHeading, audioInfoArea, audioNote, tunerHeading, referenceLabel, aboutHeading,
+                         startupHeading, startMutedLabel, startMutedHint;
     std::array<juce::Rectangle<int>, 5> aboutLines;
     int dividerX = 0;
 

@@ -2122,11 +2122,92 @@ void renderUiSnapshots (const juce::File& dir)
         hooks.isMaximised    = [&] { return toggled % 2 == 1; };
         hooks.deviceManager  = [&] { return &deviceManager; };
 
+        for (auto id : { "GATE", "BOOST", "CHORUS", "DELAY", "REVERB" })
+            setParam (p, juce::String (id) + "_ADDED", 1.0f);
+        p.setOutputMuted (true);
+
         std::unique_ptr<juce::AudioProcessorEditor> standalone (p.createEditor());
         juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
 
         if (auto* view = findFirst<MainView> (*standalone))
         {
+            // muted start: the banner, the speaker button and the Space key
+            auto& footer = view->getFooter();
+            auto& mute = footer.getMuteButton();
+            report (view->getMuteBanner().isVisible() && mute.isVisible() && mute.getToggleState(), "a muted start shows the banner and lights the speaker button");
+            report (mute.getBounds().getCentreY() == footer.getTunerButton().getBounds().getCentreY()
+                        && mute.getBounds().getCentreY() == footer.outMeter.getBounds().getCentreY(),
+                    "the speaker button sits on the centre line of the footer");
+            {
+                const auto glyph = Icons::speaker (false).line.getBounds(), crossed = Icons::speaker (true).line.getBounds();
+                report (glyph.getCentre().getDistanceFrom ({ 0.5f, 0.5f }) < 0.01f && crossed.getCentre().getDistanceFrom ({ 0.5f, 0.5f }) < 0.01f,
+                        "...and the speaker sits in the middle of the button: " + glyph.getCentre().toString() + " / " + crossed.getCentre().toString());
+            }
+            feedSine (p);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+            save (*standalone, dir.getChildFile ("ui_started_muted.png"));
+
+            view->getMuteBanner().getUnmuteButton().triggerClick();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+            report (! p.isOutputMuted() && ! view->getMuteBanner().isVisible() && ! mute.getToggleState(), "Unmute switches the output on and the banner goes away");
+            report (view->handleShortcut (juce::KeyPress (juce::KeyPress::spaceKey)) && p.isOutputMuted(), "Space mutes");
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+            report (! view->getMuteBanner().isVisible() && mute.getToggleState(), "...without the banner, the button is enough");
+            save (*standalone, dir.getChildFile ("ui_muted_by_hand.png"));
+            mute.triggerClick();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+            report (! p.isOutputMuted(), "the speaker button switches it on again");
+
+            view->handleShortcut (juce::KeyPress ('t'));
+            report (view->getBlocks().getOverlayKind() == BlockEditor::Overlay::tuner, "T opens the tuner");
+            view->handleShortcut (juce::KeyPress ('t'));
+            report (view->getBlocks().getOverlayKind() == BlockEditor::Overlay::none, "...and closes it");
+            report (! view->handleShortcut (juce::KeyPress ('q')), "other keys are left alone");
+
+            // long chains: eight blocks fit, more of them scroll and the open one is always on screen
+            {
+                auto& bar = view->getChain();
+                auto& strip = bar.getStrip();
+                auto* viewport = findFirst<juce::Viewport> (bar);
+                const int reverb = PedalCatalog::makeItem (6, 0);
+                bar.select (reverb);
+                report (strip.getWidth() <= viewport->getWidth(), "eight blocks fit without scrolling");
+                save (*standalone, dir.getChildFile ("ui_chain_eight.png"));
+
+                const int extraTypes[] = { 0, 2, 6 };   // a second gate, boost and reverb
+                for (int type : extraTypes)
+                    setParam (p, PedalCatalog::addedId (PedalCatalog::makeItem (type, 1)), 1.0f);
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+                report (strip.getWidth() > viewport->getWidth() && strip.getSlot (reverb).getWidth() == BlockTile::minWidth, "eleven blocks scroll");
+                for (int block : { strip.getItemOrder().back(), strip.getItemOrder().front() })
+                {
+                    bar.select (block);
+                    report (viewport->getViewArea().contains (strip.getSlot (block)), "...and opening a block brings it into view");
+                    save (*standalone, dir.getChildFile (block == strip.getItemOrder().front() ? "ui_chain_scrolled_start.png" : "ui_chain_scrolled_end.png"));
+                }
+
+                for (int type : extraTypes)
+                    setParam (p, PedalCatalog::addedId (PedalCatalog::makeItem (type, 1)), 0.0f);
+                bar.select (PedalCatalog::ampItem);
+            }
+
+            // undo and A/B in the header
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (900);
+            const float driveBefore = p.apvts.getRawParameterValue ("DRIVE")->load();
+            setParam (p, "DRIVE", 91.0f);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (900);
+            report (view->getUndoButton().isEnabled(), "a change lights Undo");
+            view->getSlotButton (1).triggerClick();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+            report (p.history.getActiveSlot() == 1 && view->getSlotButton (1).getToggleState() && ! view->getSlotButton (0).getToggleState(), "B is open after a click on it");
+            view->getSlotButton (0).triggerClick();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+            view->getUndoButton().triggerClick();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+            report (std::abs (p.apvts.getRawParameterValue ("DRIVE")->load() - driveBefore) < 0.05f && view->getRedoButton().isEnabled(), "Undo takes the change back and lights Redo");
+            report (view->getSlotButton (1).getRight() < view->getGearButton().getX()
+                        && view->getRedoButton().getRight() < view->getWidth() / 2 - PresetBar::navWidth / 2, "the header buttons do not touch the preset name or the gear");
+
             report (view->getMinimiseButton().isVisible() && view->getMaximiseButton().isVisible() && view->getCloseButton().isVisible(),
                     "the standalone header has minimise, fit and close buttons");
             report (view->getMinimiseButton().getX() < view->getMaximiseButton().getX()
@@ -2156,6 +2237,17 @@ void renderUiSnapshots (const juce::File& dir)
             auto* settings = dynamic_cast<SettingsPage*> (view->getBlocks().getOverlay());
             report (settings != nullptr && settings->hasAudioSelector(), "the standalone Settings page has the audio device selector");
             save (*standalone, dir.getChildFile ("ui_settings_standalone.png"));
+            if (settings != nullptr)
+            {
+                settings->getStartMutedSwitch().triggerClick();
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+                report (! p.getStartMuted(), "the Start muted switch is in Settings");
+            }
+
+            // with a real device, if this machine has one (an output only, so nothing is recorded or fed back)
+            deviceManager.initialiseWithDefaultDevices (0, 2);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+            save (*standalone, dir.getChildFile ("ui_settings_device.png"));
         }
         else
         {

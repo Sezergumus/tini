@@ -315,7 +315,7 @@ public:
         facts.add (juce::String (juce::roundToInt ((double) file.getSize() / 1024.0)) + " KB");
 
         g.setColour (Theme::textLo);
-        g.setFont (Theme::ui (11.5f));
+        g.setFont (Theme::ui (12.0f));
         g.drawText (facts.joinIntoString (sep), text, juce::Justification::centredLeft, true);
     }
 

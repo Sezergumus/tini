@@ -139,7 +139,7 @@ public:
             g.fillRoundedRectangle (r.toFloat(), 6.0f);
         }
 
-        g.setColour (! isActive ? Theme::textLo
+        g.setColour (! isActive ? Theme::disabled
                                 : lit ? juce::Colours::white
                                 : textColour != nullptr ? *textColour
                                 : Theme::textHi);
@@ -271,6 +271,38 @@ public:
     }
 
     //==========================================================================
+    // Combo boxes (the audio device settings): a filled field with a chevron
+    void drawComboBox (juce::Graphics& g, int width, int height, bool, int, int, int, int, juce::ComboBox& box) override
+    {
+        const auto r = juce::Rectangle<float> ((float) width, (float) height);
+        g.setColour (Theme::inset.brighter (box.isEnabled() && box.isMouseOver (true) ? 0.08f : 0.0f));
+        g.fillRoundedRectangle (r, editorRadius);
+
+        const auto c = juce::Point<float> (r.getRight() - 18.0f, r.getCentreY());
+        juce::Path chevron;
+        chevron.startNewSubPath (c.x - 4.0f, c.y - 2.0f);
+        chevron.lineTo (c.x, c.y + 2.0f);
+        chevron.lineTo (c.x + 4.0f, c.y - 2.0f);
+        g.setColour (Theme::textMid);
+        g.strokePath (chevron, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+
+    juce::Font getComboBoxFont (juce::ComboBox&) override { return Theme::ui (13.0f); }
+
+    void positionComboBoxText (juce::ComboBox& box, juce::Label& label) override
+    {
+        label.setBounds (6, 0, box.getWidth() - 36, box.getHeight());
+        label.setFont (getComboBoxFont (box));
+    }
+
+    void drawComboBoxTextWhenNothingSelected (juce::Graphics& g, juce::ComboBox& box, juce::Label& label) override
+    {
+        g.setColour (Theme::textLo);
+        g.setFont (getComboBoxFont (box));
+        g.drawText (box.getTextWhenNothingSelected(), label.getBounds().withTrimmedLeft (5), juce::Justification::centredLeft, true);
+    }
+
+    //==========================================================================
     int getSliderThumbRadius (juce::Slider&) override { return 7; }
 
     void drawLinearSlider (juce::Graphics& g, int x, int y, int width, int height, float sliderPos,
@@ -359,7 +391,7 @@ public:
         g.setFont (getTextButtonFont (button, button.getHeight()));
 
         juce::Colour colour = Theme::textHi;
-        if (! button.isEnabled())              colour = Theme::textLo;
+        if (! button.isEnabled())              colour = Theme::disabled;
         else if (segment)                      colour = on || highlighted ? Theme::textHi : Theme::textMid;
         else if (primary || on)                colour = juce::Colours::white;
 

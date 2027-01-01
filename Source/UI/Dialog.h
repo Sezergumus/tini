@@ -366,7 +366,7 @@ public:
         for (auto* f : fields)
         {
             g.setColour (Theme::textLo);
-            g.setFont (Theme::ui (11.5f, true));
+            g.setFont (Theme::ui (12.0f, true));
             g.drawText (f->label, f->labelBounds, juce::Justification::centredLeft, false);
         }
 

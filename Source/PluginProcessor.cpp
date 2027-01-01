@@ -27,6 +27,12 @@ TiniAudioProcessor::TiniAudioProcessor()
 	formatManager.registerBasicFormats();
 	useBuiltInCab();
 
+    // Quiet from the very first block: a guitar next to the speakers must not howl at start-up.
+    // setStateInformation switches the output on if the user turned "Start muted" off.
+    outputMuted.store(wrapperType == wrapperType_Standalone);
+    history.capture = [this] { return captureSetup(); };
+    history.apply = [this] (const SetupHistory::Setup& setup) { applySetup(setup); };
+
     ampTypeParam = apvts.getRawParameterValue("AMP_TYPE");
     namInParam   = apvts.getRawParameterValue("NAM_IN");
     namOutParam  = apvts.getRawParameterValue("NAM_OUT");
@@ -125,6 +131,7 @@ void TiniAudioProcessor::changeProgramName (int index, const juce::String& newNa
 //==============================================================================
 void TiniAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
+	muteGain = outputMuted.load() ? 0.0f : 1.0f;
 	crunchEffect.prepare(sampleRate, samplesPerBlock);
 	nam.prepare(sampleRate, samplesPerBlock);
 	for (auto& engine : pedalNam)
@@ -257,6 +264,18 @@ void TiniAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         if (target != lastOutGain || target != 1.0f)
             buffer.applyGainRamp(0, buffer.getNumSamples(), lastOutGain, target);
         lastOutGain = target;
+    }
+
+    // The mute closes within 10 ms and opens over 300 ms
+    {
+        const float target = outputMuted.load(std::memory_order_relaxed) ? 0.0f : 1.0f;
+        if (muteGain != 1.0f || target != 1.0f)
+        {
+            const float step = (float) buffer.getNumSamples() / ((float) getSampleRate() * (target > muteGain ? 0.3f : 0.01f));
+            const float next = target > muteGain ? juce::jmin(target, muteGain + step) : juce::jmax(target, muteGain - step);
+            buffer.applyGainRamp(0, buffer.getNumSamples(), muteGain, next);
+            muteGain = next;
+        }
     }
 
     if (tunerOn && tunerMute.load(std::memory_order_relaxed))
@@ -557,6 +576,64 @@ bool TiniAudioProcessor::loadPreset (int index)
     return true;
 }
 
+SetupHistory::Setup TiniAudioProcessor::captureSetup()
+{
+    SetupHistory::Setup setup;
+    setup.name = currentPresetName;
+    setup.values = PresetManager::captureValues (apvts);
+    setup.order = getChainOrder();
+    setup.irPath = loadedIrFile.getFullPathName();
+    setup.namPath = nam.getFile().getFullPathName();
+    for (size_t copy = 0; copy < setup.capturePaths.size(); ++copy)
+        setup.capturePaths[copy] = pedalNam[copy].getFile().getFullPathName();
+    return setup;
+}
+
+void TiniAudioProcessor::applySetup (const SetupHistory::Setup& setup)
+{
+    // only what differs is touched: undoing a knob must not reload a model or the IR
+    for (auto* p : getParameters())
+        if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
+            if (const auto it = setup.values.find (r->paramID); it != setup.values.end())
+                if (r->convertFrom0to1 (r->getValue()) != it->second)
+                    r->setValueNotifyingHost (r->convertTo0to1 (it->second));
+
+    setChainOrder (setup.order);
+
+    if (loadedIrFile.getFullPathName() != setup.irPath)
+    {
+        const juce::File file (setup.irPath);
+        if (file.existsAsFile())
+            loadImpulseResponse (file);
+        else
+            useBuiltInCab();
+    }
+
+    if (nam.getFile().getFullPathName() != setup.namPath)
+    {
+        const juce::File file (setup.namPath);
+        if (file.existsAsFile())
+            loadNamModel (file);
+        else
+            unloadNamModel();
+    }
+
+    for (int copy = 0; copy < PedalCatalog::namCopies; ++copy)
+    {
+        const auto& path = setup.capturePaths[(size_t) copy];
+        if (pedalNam[(size_t) copy].getFile().getFullPathName() == path)
+            continue;
+
+        const juce::File file (path);
+        if (file.existsAsFile())
+            loadPedalModel (copy, file);
+        else
+            unloadPedalModel (copy);
+    }
+
+    currentPresetName = setup.name;
+}
+
 int TiniAudioProcessor::saveCurrentAsPreset (const juce::String& name)
 {
     PresetManager::Preset preset;
@@ -644,6 +721,7 @@ void TiniAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.setProperty("presetName", currentPresetName, nullptr);
     state.setProperty("tunerRef", getTunerReferenceHz(), nullptr);
     state.setProperty("tunerMuteOn", getTunerMuteDefault(), nullptr);
+    state.setProperty("startMuted", getStartMuted(), nullptr);
 
     if (auto xml = state.createXml())
         copyXmlToBinary(*xml, destData);
@@ -669,6 +747,12 @@ void TiniAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
 
     setTunerReferenceHz(state.hasProperty("tunerRef") ? (float) (double) state.getProperty("tunerRef") : 440.0f);
     setTunerMuteDefault(state.hasProperty("tunerMuteOn") ? (bool) state.getProperty("tunerMuteOn") : true);
+
+    setStartMuted((bool) state.getProperty("startMuted", true));
+    if (wrapperType == wrapperType_Standalone && ! getStartMuted())
+        setOutputMuted(false);
+
+    history.reset();
 
     // Which preset the session was based on (the values above stay as saved, edits included)
     currentPresetName = state.getProperty("presetName").toString();

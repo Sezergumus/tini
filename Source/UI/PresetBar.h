@@ -91,7 +91,7 @@ public:
         g.drawText ("Save preset", b.withTrimmedTop (padding).removeFromTop (18), juce::Justification::centredLeft, false);
 
         g.setColour (hintColour);
-        g.setFont (Theme::ui (11.5f));
+        g.setFont (Theme::ui (12.0f));
         g.drawText (hint, hintArea, juce::Justification::centredLeft, true);
     }
 

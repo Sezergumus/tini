@@ -81,7 +81,7 @@ public:
         g.drawText (name, top, juce::Justification::centredLeft, true);
 
         g.setColour (detailIsError ? Theme::danger : Theme::textLo);
-        g.setFont (Theme::ui (11.5f));
+        g.setFont (Theme::ui (12.0f));
         g.drawText (detail, text, juce::Justification::centredLeft, true);
     }
 
@@ -526,7 +526,7 @@ public:
 
         auto place = [] (LabeledKnob& knob, juce::Rectangle<int> area, int maxDiameter)
         {
-            const int cellH = juce::jmin (area.getHeight(), maxDiameter + 28);
+            const int cellH = juce::jmin (area.getHeight(), maxDiameter + LabeledKnob::textHeight);
             knob.setBounds (area.reduced (12, 0).withSizeKeepingCentre (area.getWidth() - 24, cellH));
         };
 
@@ -702,7 +702,7 @@ public:
         g.drawText (title, header.removeFromLeft ((int) titleW + 4), juce::Justification::centredLeft, false);
 
         // the category as a chip in its colour
-        const auto chipFont = Theme::ui (11.5f, true);
+        const auto chipFont = Theme::ui (12.0f, true);
         const auto chip = juce::Rectangle<float> ((float) header.getX() + 12.0f, (float) header.getCentreY() - 11.0f,
                                                   chipFont.getStringWidthFloat (category) + 20.0f, 22.0f);
         g.setColour (tint.withAlpha (0.22f));
@@ -741,7 +741,7 @@ public:
             return;
 
         const int cellW = juce::jmin (180, b.getWidth() / n);
-        const int cellH = juce::jmin (b.getHeight(), 120 + 28);
+        const int cellH = juce::jmin (b.getHeight(), 120 + LabeledKnob::textHeight);
         auto row = b.withSizeKeepingCentre (cellW * n, cellH);
 
         for (auto* k : knobs)
@@ -837,7 +837,7 @@ public:
         irSlot.setBounds (b.removeFromTop (IrSlot::height));
         b.removeFromTop (8);
 
-        const int cellW = 200, cellH = juce::jmin (b.getHeight(), 120 + 28);
+        const int cellW = 200, cellH = juce::jmin (b.getHeight(), 120 + LabeledKnob::textHeight);
         auto row = b.withSizeKeepingCentre (cellW * 2, cellH);
         lowCut.setBounds (row.removeFromLeft (cellW));
         highCut.setBounds (row);

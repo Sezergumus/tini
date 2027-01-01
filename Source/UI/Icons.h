@@ -168,6 +168,41 @@ namespace Icons
     // Small actions (the model list, the model strip)
 
     /** A magnifier: search. */
+    /** A speaker with sound waves, or with a cross while muted. Fills the square evenly, so it sits centred. */
+    inline Glyph speaker (bool muted)
+    {
+        Glyph g;
+        detail::poly (g.line, { { 0.04f, 0.36f }, { 0.22f, 0.36f }, { 0.46f, 0.14f }, { 0.46f, 0.86f }, { 0.22f, 0.64f }, { 0.04f, 0.64f } });
+        g.line.closeSubPath();
+
+        if (muted)
+        {
+            detail::poly (g.line, { { 0.66f, 0.35f }, { 0.96f, 0.65f } });
+            detail::poly (g.line, { { 0.96f, 0.35f }, { 0.66f, 0.65f } });
+        }
+        else
+        {
+            const float quarter = juce::MathConstants<float>::halfPi;
+            g.line.addCentredArc (0.52f, 0.5f, 0.18f, 0.18f, 0.0f, quarter * 0.5f, quarter * 1.5f, true);
+            g.line.addCentredArc (0.52f, 0.5f, 0.44f, 0.44f, 0.0f, quarter * 0.5f, quarter * 1.5f, true);
+        }
+        return g;
+    }
+
+    /** A curved arrow back; `forward` mirrors it (redo). */
+    inline Glyph undo (bool forward)
+    {
+        Glyph g;
+        detail::poly (g.line, { { 0.34f, 0.12f }, { 0.1f, 0.34f }, { 0.34f, 0.56f } });
+        g.line.startNewSubPath (0.1f, 0.34f);
+        g.line.lineTo (0.62f, 0.34f);
+        g.line.addCentredArc (0.62f, 0.6f, 0.26f, 0.26f, 0.0f, 0.0f, juce::MathConstants<float>::pi, false);
+        g.line.lineTo (0.4f, 0.86f);
+        if (forward)
+            g.line.applyTransform (juce::AffineTransform::scale (-1.0f, 1.0f).translated (1.0f, 0.0f));
+        return g;
+    }
+
     inline Glyph search()
     {
         Glyph g;

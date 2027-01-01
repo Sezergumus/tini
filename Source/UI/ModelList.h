@@ -1158,7 +1158,7 @@ private:
         g.drawText (file.getFileNameWithoutExtension(), text.removeFromTop (20.0f), juce::Justification::centredLeft, true);
 
         g.setColour (Theme::textLo);
-        g.setFont (Theme::ui (11.5f));
+        g.setFont (Theme::ui (12.0f));
         g.drawText (detailOf (file), text, juce::Justification::centredLeft, true);
     }
 
@@ -1191,7 +1191,7 @@ private:
         auto text = r.reduced (34.0f, 0.0f);
 
         g.setColour (Theme::textLo);
-        g.setFont (Theme::ui (11.5f));
+        g.setFont (Theme::ui (12.0f));
         g.drawText (count, text.removeFromRight (70.0f), juce::Justification::centredRight, false);
 
         g.setColour (Theme::textHi);

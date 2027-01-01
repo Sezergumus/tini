@@ -315,7 +315,7 @@ public:
 
         const auto& pm = processor.presets;
         g.setColour (Theme::textLo);
-        g.setFont (Theme::ui (11.0f));
+        g.setFont (Theme::ui (12.0f));
         g.drawText (juce::String (pm.getNumFactory()) + " factory" + juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")) + juce::String (pm.size() - pm.getNumFactory()) + " user",
                     header.withTrimmedBottom (4), juce::Justification::centredRight, false);
 
@@ -324,7 +324,7 @@ public:
 
         auto footer = getLocalBounds().removeFromBottom (footerHeight + padding).reduced (padding + 6, 0).withHeight (footerHeight);
         footer.setY (getHeight() - padding - footerHeight);
-        g.setFont (Theme::ui (11.0f));
+        g.setFont (Theme::ui (12.0f));
         g.setColour (hint.isNotEmpty() ? Theme::danger : Theme::textLo);
         g.drawText ((hint.isNotEmpty() ? hint : juce::String ("Hover one of your presets to rename or delete it")),
                     footer, juce::Justification::centredLeft, true);
@@ -438,7 +438,7 @@ private:
         {
             auto title = [&] (const juce::String& text, int y)
             {
-                const auto font = Theme::ui (11.0f);
+                const auto font = Theme::ui (12.0f);
                 g.setColour (Theme::textLo);
                 g.setFont (font);
                 g.drawText (text, 16, y + 8, 120, sectionHeight - 8, juce::Justification::centredLeft, false);
@@ -454,7 +454,7 @@ private:
             if (emptyY >= 0)
             {
                 g.setColour (Theme::textLo);
-                g.setFont (Theme::ui (11.5f));
+                g.setFont (Theme::ui (12.0f));
                 g.drawText ("Nothing saved yet - press Save to keep your setup", 16, emptyY, getWidth() - 32, PresetRow::height,
                             juce::Justification::centredLeft, true);
             }

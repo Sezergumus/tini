@@ -1709,6 +1709,112 @@ namespace
     }
 }
 
+//==============================================================================
+// Muted start of the standalone, the mute fade, undo / redo and A/B
+void testMuteAndHistory()
+{
+    std::printf ("\nMuted start, undo and A/B\n");
+
+    auto level = [] (TiniAudioProcessor& p, int blocks)
+    {
+        juce::MidiBuffer midi;
+        float last = 0.0f;
+        for (int b = 0; b < blocks; ++b)
+        {
+            juce::AudioBuffer<float> buf (2, 512);
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < 512; ++i)
+                    buf.setSample (ch, i, 0.25f * std::sin (juce::MathConstants<float>::twoPi * 220.0f * (float) (b * 512 + i) / 48000.0f));
+            p.processBlock (buf, midi);
+            last = buf.getMagnitude (0, 512);
+        }
+        return last;
+    };
+
+    {
+        TiniAudioProcessor plugin;
+        check (! plugin.isOutputMuted(), "a plugin in a DAW never starts muted");
+    }
+
+    juce::MemoryBlock loudStart;
+    {
+        juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+        TiniAudioProcessor p;
+        juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+        p.prepareToPlay (48000.0, 512);
+        p.setRateAndBufferSizeDetails (48000.0, 512);
+
+        check (p.isOutputMuted() && level (p, 20) == 0.0f, "the standalone starts silent");
+        check (p.inputPeak.load() > 0.2f, "...while the input meter still works");
+
+        p.setOutputMuted (false);
+        const float early = level (p, 2);
+        const float later = level (p, 60);
+        check (early > 0.0f && early < later * 0.25f, "unmuting fades the sound in");
+
+        p.setOutputMuted (true);
+        level (p, 1);
+        check (level (p, 1) == 0.0f, "muting is silent after one block");
+
+        p.setStartMuted (false);
+        p.getStateInformation (loudStart);
+    }
+    {
+        juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+        TiniAudioProcessor p;
+        juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+        p.setStateInformation (loudStart.getData(), (int) loudStart.getSize());
+        check (! p.getStartMuted() && ! p.isOutputMuted(), "with Start muted off the next start has sound");
+    }
+
+    TiniAudioProcessor p;
+    auto set = [&] (const char* id, float v) { auto* param = p.apvts.getParameter (id); param->setValueNotifyingHost (param->convertTo0to1 (v)); };
+    auto get = [&] (const char* id) { return p.apvts.getRawParameterValue (id)->load(); };
+    auto settle = [&] { for (int i = 0; i < 6; ++i) p.history.poll (false); };
+    auto near = [] (float a, float b) { return std::abs (a - b) < 0.05f; };
+
+    settle();
+    check (! p.history.canUndo() && ! p.history.canRedo(), "nothing to undo at first");
+
+    for (float v : { 55.0f, 60.0f, 70.0f })   // one drag: the mouse stays down
+    {
+        set ("DRIVE", v);
+        for (int i = 0; i < 6; ++i) p.history.poll (true);
+    }
+    settle();
+    set ("LOW", 8.0f);
+    settle();
+    p.history.undo();
+    check (near (get ("LOW"), 5.0f) && near (get ("DRIVE"), 70.0f), "undo takes back the last change only");
+    p.history.undo();
+    check (near (get ("DRIVE"), 50.0f) && ! p.history.canUndo(), "a whole drag is one step");
+    p.history.redo();
+    p.history.redo();
+    settle();
+    check (near (get ("DRIVE"), 70.0f) && near (get ("LOW"), 8.0f) && ! p.history.canRedo(), "redo brings both back");
+
+    set ("MID", 9.0f);
+    p.history.undo();   // right away, before the change has settled
+    check (near (get ("MID"), 5.0f) && near (get ("LOW"), 8.0f), "undo also takes back a change made a moment ago");
+
+    p.history.switchTo (1);
+    check (near (get ("DRIVE"), 70.0f), "B starts as a copy of A");
+    set ("DRIVE", 20.0f);
+    auto order = p.getChainOrder();
+    std::swap (order[0], order[1]);
+    const auto orderA = p.getChainOrder();
+    p.setChainOrder (order);
+    p.history.switchTo (0);
+    check (near (get ("DRIVE"), 70.0f) && p.getChainOrder() == orderA, "A is as it was, order included");
+    p.history.switchTo (1);
+    check (near (get ("DRIVE"), 20.0f) && p.getChainOrder() == order, "...and B kept its changes");
+
+    p.loadPreset (2);
+    settle();
+    p.history.undo();
+    check (near (get ("DRIVE"), 20.0f) && p.getCurrentPresetIndex() < 0, "a preset load can be undone, name included");
+}
+
 void renderUiSnapshots (const juce::File& dir);   // Tests/UiSnapshots.cpp
 
 int main (int argc, char** argv)
@@ -1738,6 +1844,7 @@ int main (int argc, char** argv)
     testRigGain();
     testCapturePedal();
     testNamMetadata();
+    testMuteAndHistory();
 
     std::printf ("\n%s\n", failures == 0 ? "ALL TESTS PASSED" : "SOME TESTS FAILED");
     return failures == 0 ? 0 : 1;

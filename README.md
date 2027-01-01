@@ -72,6 +72,9 @@ tını is the opposite: **bring any `.nam` capture** (there are thousands of fre
 | **Library** | `Documents/tini` with Amps, Pedals, Cabs and Other models. Live folder watching, search, packs, filters, drag and drop |
 | **Presets** | Factory presets, save / load / rename / delete |
 | **Audio** | ASIO on Windows for low-latency playing; real device round-trip latency (`≈ xx ms`) in the standalone |
+| **Safe start** | The standalone starts muted, so a guitar next to the speakers cannot howl. Unmute with the button or Space (can be turned off in Settings) |
+| **Undo and A/B** | Undo and redo every change, compare two versions of a sound with one click |
+| **Shortcuts** | Standalone: Space mute, T tuner, Ctrl+Z / Ctrl+Y undo and redo, Ctrl+S save, Page Up / Page Down presets |
 | **Formats** | Standalone app and **VST3** (Reaper, Ableton Live 10.1+, and other VST3 hosts) |
 
 ## Install (Windows)

@@ -8,6 +8,7 @@
 #include "PedalCatalog.h"
 #include "NamMetadata.h"
 #include "PresetManager.h"
+#include "SetupHistory.h"
 
 //==============================================================================
 /**
@@ -79,6 +80,16 @@ public:
     /** Message thread: moves up to `maxSamples` of the newest input (oldest first) into `dest`. */
     int readTunerSamples(float* dest, int maxSamples);
 
+    //==========================================================================
+    // Output mute of the standalone (never on by itself inside a DAW). The chain keeps running, so the
+    // input meter and the tuner work; switching the output on again fades it in.
+    void setOutputMuted(bool on) { outputMuted.store(on); }
+    bool isOutputMuted() const { return outputMuted.load(); }
+
+    /** Whether the standalone starts with the output muted. A setting of the session, on at first. */
+    bool getStartMuted() const { return startMuted.load(); }
+    void setStartMuted(bool on) { startMuted.store(on); }
+
     /** Reference pitch of the tuner (A4, 415..466 Hz). A setting of the session, not part of a preset. */
     float getTunerReferenceHz() const { return tunerReferenceHz.load(); }
     void setTunerReferenceHz(float hz) { tunerReferenceHz.store(juce::jlimit(415.0f, 466.0f, hz)); }
@@ -109,6 +120,9 @@ public:
 
     /** True if something was changed since the current preset was loaded. */
     bool isPresetModified() const;
+
+    /** Undo / redo and A/B. The UI polls it (see SetupHistory). */
+    SetupHistory history;
 
     juce::File loadedIrFile; // last IR chosen by the user (message thread only)
 
@@ -163,6 +177,12 @@ private:
     std::atomic<float>* inGainParam = nullptr;
     std::atomic<float>* outGainParam = nullptr;
     float lastInGain = 1.0f, lastOutGain = 1.0f;   // linear gains of the previous block (audio thread)
+
+    SetupHistory::Setup captureSetup();
+    void applySetup(const SetupHistory::Setup& setup);
+
+    std::atomic<bool> outputMuted { false }, startMuted { true };
+    float muteGain = 1.0f;   // where the mute fade is (audio thread)
 
     std::atomic<float> tunerReferenceHz{ 440.0f };
 

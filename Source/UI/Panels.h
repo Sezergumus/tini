@@ -128,10 +128,11 @@ private:
 /** One block in the chain strip: a pedal, the amp or the cab. It shows a dot in the colour of the
     block (the bypass switch on a pedal), the name and one line with the main value ("Time 380 ms",
     the model name, the IR name). Click it to open its page; pedals and the amp can be dragged. */
-class BlockTile : public juce::Component
+class BlockTile : public juce::Component, public juce::TooltipClient
 {
 public:
     static constexpr int width = 132, height = 104;
+    static constexpr int minWidth = 96;   // in a long chain the tiles shrink down to this
 
     /** `block` is a pedal item (see PedalCatalog), PedalCatalog::ampItem or cabBlock. */
     BlockTile (int blockId, juce::AudioProcessorValueTreeState& state)
@@ -264,16 +265,18 @@ public:
         const auto titleColour  = selected ? juce::Colours::white : on ? Theme::textHi : Theme::textMid;
         const auto detailColour = selected ? juce::Colours::white.withAlpha (0.82f) : on ? Theme::textMid : Theme::textLo;
 
+        const float inset = textInset();
         g.setColour (titleColour);
-        g.setFont (Theme::ui (15.0f, true, -0.01f));
-        g.drawText (title, juce::Rectangle<float> (r.getX() + 14.0f, r.getY() + 42.0f, r.getWidth() - 28.0f, 20.0f),
+        g.setFont (titleFont());
+        g.drawText (title, juce::Rectangle<float> (r.getX() + inset, r.getY() + 42.0f, r.getWidth() - inset * 2.0f, 20.0f),
                     juce::Justification::centredLeft, true);
 
         if (detail.isNotEmpty())
         {
             g.setColour (detailColour);
-            g.setFont (Theme::ui (11.5f));
-            g.drawText (detail, juce::Rectangle<float> (r.getX() + 14.0f, r.getY() + 64.0f, r.getWidth() - 28.0f, 16.0f),
+            g.setFont (detailFont());
+            g.drawText (detailFits() || shortDetail.isEmpty() ? detail : shortDetail,
+                        juce::Rectangle<float> (r.getX() + inset, r.getY() + 64.0f, r.getWidth() - inset * 2.0f, 16.0f),
                         juce::Justification::centredLeft, true);
         }
     }
@@ -282,6 +285,13 @@ public:
     {
         dot.setBounds (4, 4, 32, 32);
         removeButton.setBounds (getWidth() - 30, 6, 24, 24);
+    }
+
+    /** The full text, when the tile is too narrow to show it. */
+    juce::String getTooltip() override
+    {
+        const bool titleFits = titleFont().getStringWidthFloat (title) <= textWidth();
+        return titleFits && detailFits() ? juce::String() : title + "\n" + detail;
     }
 
     void mouseEnter (const juce::MouseEvent&) override { updateHover(); }
@@ -294,6 +304,13 @@ public:
     }
 
 private:
+    bool isNarrow() const            { return getWidth() < 120; }
+    float textInset() const          { return isNarrow() ? 10.0f : 14.0f; }
+    float textWidth() const          { return (float) getWidth() - textInset() * 2.0f; }
+    juce::Font titleFont() const     { return Theme::ui (isNarrow() ? 13.0f : 15.0f, true, -0.01f); }
+    static juce::Font detailFont()   { return Theme::ui (12.0f); }
+    bool detailFits() const          { return detailFont().getStringWidthFloat (detail) <= textWidth(); }
+
     bool isPedalBlock() const { return block != PedalCatalog::ampItem && block != cabBlock; }
 
     void updateHover()
@@ -319,13 +336,14 @@ private:
         if (value == nullptr)
             return;
 
-        setDetail (Theme::titleCase (k.label) + " " + juce::String (value->load(), k.decimals) + k.suffix);
+        shortDetail = juce::String (value->load(), k.decimals) + k.suffix;
+        setDetail (Theme::titleCase (k.label) + " " + shortDetail);
     }
 
     int block;
     juce::AudioProcessorValueTreeState& apvts;
     juce::Colour tint;
-    juce::String title, detail;
+    juce::String title, detail, shortDetail;   // shortDetail: the value alone, for a narrow tile
     bool selected = false, hover = false, lastActive = true, customDetail = false;
 
     TileDot dot;
@@ -420,13 +438,17 @@ public:
 
     BlockTile& getAmpTile() { return ampTile; }
 
-    /** Positions every item for the given height and resizes the strip to fit. */
-    void layoutItems (int height, bool animate = false)
+    /** Positions every item for the given height and resizes the strip to fit. In a long chain first the
+        gaps and then the tiles get narrower to stay inside `available`; past that the strip scrolls. */
+    void layoutItems (int height, int available, bool animate = false)
     {
         stripHeight = height;
+        availableWidth = available;
         targets.assign (items.size(), {});
 
-        const int gap = 24;
+        const int n = juce::jmax (1, (int) items.size());
+        const int gap = n > 1 ? juce::jlimit (12, 24, (available - n * BlockTile::width) / (n - 1)) : 0;
+        const int tileWidth = juce::jlimit (BlockTile::minWidth, BlockTile::width, (available - (n - 1) * gap) / n);
         const int y = (height - BlockTile::height) / 2;
         int x = 0;
 
@@ -434,8 +456,8 @@ public:
         {
             if (i > 0)
                 x += gap;
-            targets[i] = { x, y, BlockTile::width, BlockTile::height };
-            x += BlockTile::width;
+            targets[i] = { x, y, tileWidth, BlockTile::height };
+            x += tileWidth;
         }
         itemsRight = x;
 
@@ -447,6 +469,15 @@ public:
     }
 
     bool isDragging() const { return dragging; }
+
+    /** Where a block sits in the strip (empty if it is not in the chain). */
+    juce::Rectangle<int> getSlot (int block) const
+    {
+        for (size_t i = 0; i < items.size() && i < targets.size(); ++i)
+            if (items[i].id == block)
+                return targets[i];
+        return {};
+    }
 
     /** Ids of the items in their current order. */
     std::vector<int> getItemOrder() const
@@ -509,13 +540,13 @@ public:
         {
             std::swap (items[(size_t) dragIndex], items[(size_t) dragIndex + 1]);
             ++dragIndex;
-            layoutItems (stripHeight, true);
+            layoutItems (stripHeight, availableWidth, true);
         }
         while (dragIndex > 0 && centre <= targets[(size_t) dragIndex - 1].getCentreX())
         {
             std::swap (items[(size_t) dragIndex], items[(size_t) dragIndex - 1]);
             --dragIndex;
-            layoutItems (stripHeight, true);
+            layoutItems (stripHeight, availableWidth, true);
         }
 
         repaint();
@@ -656,7 +687,7 @@ private:
 
     std::vector<Item> items;
     std::vector<juce::Rectangle<int>> targets;
-    int stripHeight = 0, itemsRight = 0, selectedBlock = PedalCatalog::ampItem, pressedItem = -1;
+    int stripHeight = 0, availableWidth = 0, itemsRight = 0, selectedBlock = PedalCatalog::ampItem, pressedItem = -1;
 
     bool armed = false, dragging = false;
     int dragIndex = -1, grabOffsetX = 0;
@@ -698,7 +729,7 @@ public:
         }
         g.fillPath (disc);
 
-        g.setColour (! usable ? Theme::textLo.withAlpha (0.5f) : lit ? juce::Colours::white : Theme::accent);
+        g.setColour (! usable ? Theme::disabled : lit ? juce::Colours::white : Theme::accent);
         g.fillRoundedRectangle (r.withSizeKeepingCentre (14.0f, 2.0f), 1.0f);
         g.fillRoundedRectangle (r.withSizeKeepingCentre (2.0f, 14.0f), 1.0f);
     }
@@ -754,14 +785,14 @@ public:
                     juce::Justification::centredLeft, true);
 
         g.setColour (Theme::textLo.withAlpha (juce::jmin (1.0f, alpha + 0.2f)));
-        g.setFont (Theme::ui (11.0f));
+        g.setFont (Theme::ui (12.0f));
         g.drawText (knobNames, juce::Rectangle<float> (textX, r.getCentreY() + 1.0f, textW, 15.0f),
                     juce::Justification::centredLeft, true);
 
         // right side: how many copies are in the chain
         const auto right = juce::Rectangle<float> (r.getRight() - 92.0f, r.getY(), 80.0f, r.getHeight());
         g.setColour (Theme::textLo);
-        g.setFont (Theme::ui (11.0f));
+        g.setFont (Theme::ui (12.0f));
 
         if (inChain)
             g.drawText ("All in use", right, juce::Justification::centredRight, false);
@@ -820,6 +851,7 @@ public:
         selected = block;
         strip.setSelected (block);
         cabTile.setSelected (block == cabBlock);
+        scrollToSelected();
 
         if (onSelect)
             onSelect (block);
@@ -853,7 +885,8 @@ public:
         b.removeFromRight (16);
 
         viewport.setBounds (b);
-        strip.layoutItems (juce::jmax (BlockTile::height, h - 8));
+        strip.layoutItems (juce::jmax (BlockTile::height, h - 8), b.getWidth());
+        scrollToSelected();
     }
 
     void paint (juce::Graphics& g) override
@@ -932,7 +965,7 @@ private:
             }
         }
 
-        strip.layoutItems (juce::jmax (BlockTile::height, getHeight() - 8));
+        strip.layoutItems (juce::jmax (BlockTile::height, getHeight() - 8), viewport.getWidth());
         strip.setSelected (selected);
 
         // the selected pedal left the chain: fall back to the amp
@@ -1012,11 +1045,21 @@ private:
     {
         rebuild();
         select (item);
+    }
 
-        // bring the new pedal into view
-        for (auto* p : strip.pedals)
-            if (p->getItem() == item)
-                viewport.setViewPosition (juce::jmax (0, p->getRight() - viewport.getMaximumVisibleWidth() + 40), 0);
+    /** The open block is always on screen, with a bit of its neighbour so the chain reads on. */
+    void scrollToSelected()
+    {
+        const auto slot = strip.getSlot (selected);
+        if (slot.isEmpty() || strip.isDragging())
+            return;
+
+        constexpr int peek = 40;
+        const int left = viewport.getViewPositionX(), visible = viewport.getWidth();
+        if (slot.getX() < left)
+            viewport.setViewPosition (juce::jmax (0, slot.getX() - peek), 0);
+        else if (slot.getRight() > left + visible)
+            viewport.setViewPosition (juce::jmin (strip.getWidth() - visible, slot.getRight() + peek - visible), 0);
     }
 
     /** The strip only knows the items that are on screen. Pedals that are not in the chain keep

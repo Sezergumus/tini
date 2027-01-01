@@ -52,14 +52,17 @@ public:
 };
 
 //==============================================================================
-/** Flat rotary knob bound to a parameter. The caption below shows the name; while the knob is
-    hovered or dragged it shows the value instead. Double-click resets to the default (done by the
-    parameter attachment), a click on the caption lets you type a value. */
+/** Flat rotary knob bound to a parameter. The name and the value are written below it.
+    Double-click resets to the default (done by the
+    parameter attachment), a click on the value lets you type one. */
 class LabeledKnob : public juce::Component
 {
 public:
     /** `colour` is the colour of the value arc: the page gives its own (cyan for amp and cab, the
         category colour for a pedal). */
+    /** What the name and the value need under the knob. */
+    static constexpr int textHeight = 46;
+
     LabeledKnob (const juce::String& displayName, juce::Colour colour,
                  int decimals = 1, const juce::String& suffix = {})
         : name (displayName), unit (suffix), decimalPlaces (decimals), tint (colour)
@@ -82,7 +85,6 @@ public:
         caption.onEditorHide = [this] { updateCaption(); };
         addAndMakeVisible (caption);
 
-        addMouseListener (this, true);   // hover over the slider or the caption
         updateCaption();
     }
 
@@ -103,8 +105,10 @@ public:
     void resized() override
     {
         auto b = getLocalBounds();
-        caption.setBounds (b.removeFromBottom (captionHeight));
-        b.removeFromBottom (4);
+        auto text = b.removeFromBottom (textHeight);
+        nameArea = text.removeFromTop (18).translated (0, 2);
+        caption.setBounds (text.removeFromBottom (26));
+        caption.setFont (Theme::ui (maxDiameter > 150 ? 20.0f : 15.0f, true));
 
         const int d = juce::jmin (b.getWidth(), b.getHeight(), maxDiameter);
         slider.setBounds (b.withSizeKeepingCentre (d, d));
@@ -113,31 +117,25 @@ public:
     /** Caps the knob size so the arc has room to breathe inside its cell. */
     void setMaxDiameter (int d) { maxDiameter = d; resized(); }
 
-    /** The text under the knob right now (name or value). */
-    juce::String getCaptionText() const { return caption.getText(); }
+    void paint (juce::Graphics& g) override
+    {
+        g.setColour (Theme::textMid);
+        g.setFont (Theme::ui (13.0f));
+        g.drawText (name, nameArea, juce::Justification::centred, false);
+    }
+
     juce::String getValueText() const
     {
         return format ? format (slider.getValue()) : juce::String (slider.getValue(), decimalPlaces) + unit;
     }
 
-    void mouseEnter (const juce::MouseEvent&) override { updateCaption(); }
-    void mouseExit  (const juce::MouseEvent&) override { updateCaption(); }
-    void mouseDown  (const juce::MouseEvent&) override { updateCaption(); }
-    void mouseUp    (const juce::MouseEvent&) override { updateCaption(); }
-
     juce::Slider slider;
 
 private:
-    static constexpr int captionHeight = 20;
-
     void updateCaption()
     {
-        if (caption.isBeingEdited())
-            return;
-
-        const bool showValue = isMouseOverOrDragging (true) || slider.isMouseButtonDown();
-        caption.setColour (juce::Label::textColourId, showValue ? Theme::textHi : Theme::textMid);
-        caption.setText (showValue ? getValueText() : name, juce::dontSendNotification);
+        if (! caption.isBeingEdited())
+            caption.setText (getValueText(), juce::dontSendNotification);
     }
 
     juce::String name, unit;
@@ -147,6 +145,7 @@ private:
     std::function<juce::String (double)> format;
     std::function<double (const juce::String&)> parse;
     KnobCaption caption;
+    juce::Rectangle<int> nameArea;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
 };
 
@@ -247,7 +246,7 @@ public:
             g.fillRoundedRectangle (r, 6.0f);
         }
 
-        const auto colour = ! isEnabled() ? Theme::textLo
+        const auto colour = ! isEnabled() ? Theme::disabled
                           : getToggleState() ? Theme::accent
                           : highlighted ? Theme::textHi : Theme::textMid;
         Icons::draw (g, glyph, juce::Rectangle<float> (16.0f, 16.0f).withCentre (r.getCentre()), colour, 1.5f);
@@ -308,6 +307,16 @@ public:
         repaint();
     }
 
+    /** Writes "Muted" in place of the gain while the output is off. */
+    void setMuted (bool isMuted)
+    {
+        if (muted != isMuted)
+        {
+            muted = isMuted;
+            repaint();
+        }
+    }
+
     /** True while the meter shows a level that is at or very near full scale. */
     bool isClipping() const { return peak > -1.0f; }
 
@@ -316,8 +325,8 @@ public:
         const auto area = contentArea();
 
         g.setColour (Theme::textLo);
-        g.setFont (Theme::ui (11.0f));
-        g.drawText (title, area.withWidth (labelWidth).withHeight (area.getHeight() - marksHeight),
+        g.setFont (Theme::ui (12.0f));
+        g.drawText (title, area.withWidth (labelWidth),
                     juce::Justification::centredLeft, false);
 
         const auto bar = barArea();
@@ -350,9 +359,9 @@ public:
         }
 
         // dB marks under the bar
-        g.setFont (Theme::ui (9.5f));
+        g.setFont (Theme::ui (11.0f));
         g.setColour (Theme::textLo);
-        for (const int mark : { -48, -24, -12, -6, 0 })
+        for (const int mark : { -48, -24, -12, 0 })
         {
             const float x = bar.getX() + bar.getWidth() * Theme::dbToUnit ((float) mark, floorDb);
             g.drawText (juce::String (mark), juce::Rectangle<float> (x - 14.0f, bar.getBottom() + 4.0f, 28.0f, 12.0f),
@@ -414,7 +423,7 @@ private:
     static constexpr float rowHeight = 14.0f;       // the gain line row (only when a gain is attached)
     static constexpr float barRowHeight = 12.0f;    // the level bar row
     static constexpr float marksHeight = 16.0f;     // dB marks under the bar
-    static constexpr float valueWidth = 56.0f;      // gain text on the right of the gain line
+    static constexpr float valueWidth = 62.0f;      // gain text on the right of the gain line
 
     /** The unit (gain line + bar + marks) is centred as a whole in the component, so the footer can put
         everything else on the same centre line. */
@@ -489,8 +498,8 @@ private:
         g.fillPath (thumb);
 
         g.setColour (changed ? Theme::textHi : Theme::textLo);
-        g.setFont (Theme::ui (11.0f));
-        const auto text = juce::String (gainDb > 0.05f ? "+" : "") + juce::String (gainDb, 1) + " dB";
+        g.setFont (Theme::ui (12.0f));
+        const auto text = muted ? juce::String ("Muted") : juce::String (gainDb > 0.05f ? "+" : "") + juce::String (gainDb, 1) + " dB";
         g.drawText (text, juce::Rectangle<float> (row.getRight() + 10.0f, row.getY(), valueWidth - 10.0f, row.getHeight()),
                     juce::Justification::centredLeft, false);
     }
@@ -502,5 +511,5 @@ private:
     juce::RangedAudioParameter* gainParam = nullptr;
     juce::NormalisableRange<float> gainRange;
     float gainDb = 0.0f;
-    bool dragging = false;
+    bool dragging = false, muted = false;
 };

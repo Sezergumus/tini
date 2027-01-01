@@ -3,6 +3,8 @@
 #include "../PluginProcessor.h"
 #include "Theme.h"
 #include "Widgets.h"
+#include "MuteControls.h"
+#include "../StandaloneHooks.h"
 
 //==============================================================================
 /** The bottom strip of the Rig: the input meter on the left, the output meter on the right and the
@@ -25,6 +27,11 @@ public:
         tunerButton.setClickingTogglesState (false);
         tunerButton.onClick = [this] { if (onTunerClicked) onTunerClicked(); };
         addAndMakeVisible (tunerButton);
+
+        // the host has its own mute; here the button is the quick way out of feedback
+        muteButton.onClick = [this] { processor.setOutputMuted (! processor.isOutputMuted()); refresh(); };
+        addChildComponent (muteButton);
+        muteButton.setVisible (StandaloneHooks::controller().available());
     }
 
     /** Called when the Tuner button was pressed; MainView opens or closes the tuner. */
@@ -39,6 +46,10 @@ public:
         const float outDb = juce::Decibels::gainToDecibels (processor.outputPeak.exchange (0.0f), -60.0f);
         inMeter.pushLevel (inDb);
         outMeter.pushLevel (outDb);
+
+        const bool muted = processor.isOutputMuted();
+        outMeter.setMuted (muted);
+        muteButton.setToggleState (muted, juce::dontSendNotification);
     }
 
     void resized() override
@@ -50,6 +61,8 @@ public:
         auto right = b.removeFromRight (meterW);
         inMeter.setBounds (left);
         outMeter.setBounds (right);
+        muteButton.setBounds (b.removeFromRight (MuteButton::size + 12).removeFromLeft (MuteButton::size)
+                                  .withSizeKeepingCentre (MuteButton::size, MuteButton::size));
 
         // The Tuner button sits on the middle line of the strip, whatever the meters take.
         tunerButton.setBounds (juce::Rectangle<int> (76, 28).withCentre (getLocalBounds().getCentre()));
@@ -57,9 +70,12 @@ public:
 
     juce::TextButton& getTunerButton() { return tunerButton; }
 
+    MuteButton& getMuteButton() { return muteButton; }
+
     LevelMeter inMeter, outMeter;
 
 private:
     TiniAudioProcessor& processor;
     juce::TextButton tunerButton;
+    MuteButton muteButton;
 };

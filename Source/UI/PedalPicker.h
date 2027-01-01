@@ -91,7 +91,7 @@ public:
         g.drawText ("Built-in", left.removeFromTop (headerHeight), juce::Justification::centredLeft, false);
 
         g.setColour (Theme::textLo);
-        g.setFont (Theme::ui (11.0f));
+        g.setFont (Theme::ui (12.0f));
         g.drawText ("Drag blocks in the chain to reorder them", left.removeFromBottom (20), juce::Justification::centredLeft, false);
 
         g.setColour (Theme::divider);
@@ -105,7 +105,7 @@ public:
         if (! namSlotsFree)
         {
             g.setColour (Theme::textLo);
-            g.setFont (Theme::ui (11.5f));
+            g.setFont (Theme::ui (12.0f));
             g.drawText ("All " + juce::String (PedalCatalog::namCopies) + " NAM pedal slots are in the chain.",
                         b.removeFromBottom (20), juce::Justification::centredLeft, false);
         }
